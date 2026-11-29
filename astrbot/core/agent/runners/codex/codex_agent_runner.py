@@ -264,6 +264,8 @@ def model_provider_overrides(providers: T.Any) -> JsonObject:
         # count, or "max" for the model's whole window (a local server keeps
         # what fits after the prompt).
         limit = p.get("compact_max_output_tokens")
+        if isinstance(limit, str) and limit.strip().isdigit():
+            limit = int(limit.strip())
         if isinstance(limit, str) and limit.strip().lower() == "max":
             out[f"model_provider_options.{pid}.compact_max_output_tokens"] = "max"
         elif isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:

@@ -297,6 +297,7 @@ def test_a_chat_provider_goes_over_the_chat_wire(tmp_path):
                 },
                 {"id": "n", "base_url": "http://n/v1", "compact_max_output_tokens": 8192},
                 {"id": "bad", "base_url": "http://b/v1", "compact_max_output_tokens": True},
+                {"id": "s", "base_url": "http://s/v1", "compact_max_output_tokens": " 4096 "},
             ],
         }
     )
@@ -318,6 +319,7 @@ def test_a_chat_provider_goes_over_the_chat_wire(tmp_path):
     assert cfg["model_provider_options.local.compact_max_output_tokens"] == "max"
     assert cfg["model_provider_options.n.compact_max_output_tokens"] == 8192
     assert "model_provider_options.bad.compact_max_output_tokens" not in cfg
+    assert cfg["model_provider_options.s.compact_max_output_tokens"] == 4096
     assert "model_provider_options.go.compact_max_output_tokens" not in cfg
 
 
