@@ -71,11 +71,12 @@ def test_both_guides_share_everything_but_the_tool_and_example():
         assert 'wait({cell_id: "N"})' in guide
 
 
-def test_lookups_go_to_openai_research_first():
+def test_lookups_go_to_search_or_research():
     for guide in (CODE_MODE_TOOLS_PROMPT, RUN_CODE_TOOLS_PROMPT):
         text = " ".join(guide.split())
-        assert "Chinese included): call `tools.openai_research` first" in text
         assert (
-            "`tools.deepseek_research` only when openai_research could not find "
-            "information published in Chinese" in text
+            "only need to know whether something is so or exists, call "
+            "`tools.research__search`" in text
         )
+        assert "detailed, reliable answer or data, call `tools.research`" in text
+        assert "openai_research" not in text and "deepseek_research" not in text

@@ -54,13 +54,13 @@ each image as it is saved, so generate it once. Start the script with `// @exec:
 still running, `wait` for it or reply that it is on its way, and you will be \
 told how it went; either way do not generate it again. Once you reply, later \
 steps of that script may not run.
-- Looking anything up (facts, news, releases, docs, prices, people, anything \
-on the web, in any language, Chinese included): call `tools.openai_research` \
-first, the fastest way. Use `tools.deepseek_research` only when \
-openai_research could not find information published in Chinese (Chinese \
-sites and news, Tieba, Bilibili, Weibo, Zhihu), and other ways (fetching \
-pages, the sandbox) only when these cannot answer or fail. Skip what you do \
-not have.
+- Looking anything up on the web (facts, news, releases, docs, prices, \
+people, in any language): for a factual question where you only need to know \
+whether something is so or exists, call `tools.research__search` (index \
+results in seconds); when you need a detailed, reliable answer or data, call \
+`tools.research` (a cited report; its `source` and the differences are in \
+its description). Use other ways (fetching pages, the sandbox) only when \
+these cannot answer or fail. Skip what you do not have.
 - Send images and files to the user with `tools.send_message_to_user`, their \
 sandbox path as `path` (several in one call); it leaves no copy on the host. \
 When a send fails, say so instead of claiming it was sent.
