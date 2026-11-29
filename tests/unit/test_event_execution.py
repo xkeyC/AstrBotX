@@ -384,7 +384,7 @@ async def test_codex_wake_uses_event_scope(frames, monkeypatch, failure_at):
         assert event.unified_msg_origin in active_event_registry._events
         if failure_at == "turn":
             raise RuntimeError("turn failed")
-        return "answer"
+        return "answer", None
 
     async def send(session, chain):
         assert frames[-1]["trace"]["state"] == "running"
@@ -392,16 +392,14 @@ async def test_codex_wake_uses_event_scope(frames, monkeypatch, failure_at):
             raise RuntimeError("delivery failed")
         return True
 
-    monkeypatch.setattr(wake, "run_turn_in_session", turn)
+    monkeypatch.setattr(wake, "run_reply_in_session", turn)
     monkeypatch.setattr(
         "astrbot.core.voice.chat.announce", AsyncMock(return_value=False)
     )
     ctx = MagicMock()
     ctx.send_message = AsyncMock(side_effect=send)
     event = _cron_event(ctx)
-    run = wake.run_in_session_thread(
-        ctx, event, {}, "prompt", event.unified_msg_origin
-    )
+    run = wake.run_in_session_thread(ctx, event, {}, "prompt", event.unified_msg_origin)
     if failure_at:
         with pytest.raises(RuntimeError):
             await run

@@ -348,3 +348,66 @@ async def test_a_scheduled_task_has_only_the_sessions_plugins(
     )
 
     assert seen == [expected]
+
+
+@pytest.mark.asyncio
+async def test_a_wake_reply_is_sent_as_the_hooks_left_it(monkeypatch):
+    """A plugin may rewrite the reply or add parts (a folded original) in its
+    response hook; the wake turn delivers that chain, not the bare text."""
+    import astrbot.core.message.components as Comp
+    from astrbot.core.message.message_event_result import MessageChain
+
+    folded = MessageChain(
+        [
+            Comp.Plain("摘要"),
+            Comp.Nodes([Comp.Node(content=[Comp.Plain("原文")], name="n", uin="1")]),
+        ]
+    )
+
+    async def reply(ctx, event, cfg, prompt):
+        return "摘要", folded
+
+    monkeypatch.setattr(wake, "run_reply_in_session", reply)
+    sent = []
+
+    class Ctx(_Ctx):
+        async def send_message(self, umo, chain):
+            sent.append((umo, chain))
+            return True
+
+    import astrbot.core.voice.chat as voice_chat
+
+    async def announce(umo, text):
+        pass
+
+    monkeypatch.setattr(voice_chat, "announce", announce)
+    from astrbot.core.cron.events import CronMessageEvent
+    from astrbot.core.platform.message_session import MessageSession
+
+    session = MessageSession.from_str(UMO)
+    event = CronMessageEvent(
+        context=Ctx(),
+        session=session,
+        message="tick",
+        message_type=session.message_type,
+    )
+
+    ok = await wake.run_in_session_thread(Ctx(), event, Ctx.get_config(), "tick", UMO)
+
+    assert ok is True
+    assert sent == [(UMO, folded)]
+
+
+@pytest.mark.asyncio
+async def test_run_turn_in_session_still_returns_the_text(monkeypatch):
+    async def reply(ctx, event, cfg, prompt):
+        return "答案", None
+
+    monkeypatch.setattr(wake, "run_reply_in_session", reply)
+    assert await wake.run_turn_in_session(None, None, {}, "p") == "答案"
+
+    async def none(ctx, event, cfg, prompt):
+        return None
+
+    monkeypatch.setattr(wake, "run_reply_in_session", none)
+    assert await wake.run_turn_in_session(None, None, {}, "p") is None

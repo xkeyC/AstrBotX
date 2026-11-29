@@ -102,12 +102,17 @@ async def run_in_session_thread(
     ):
         from astrbot.core.agent.runners.codex.codex_agent_runner import BUSY_NOTE
 
-        text = await run_turn_in_session(ctx, event, cfg, prompt)
+        reply = await run_reply_in_session(ctx, event, cfg, prompt)
         # A full queue: the chat did not ask for anything, so no "send it again".
-        if text is None or text == BUSY_NOTE:
+        if reply is None or reply[0] == BUSY_NOTE:
             return False
+        text, chain = reply
         if text and delivery_session_str:
-            await ctx.send_message(delivery_session_str, MessageChain().message(text))
+            # The reply as the turn's hooks left it: a plugin may have rewritten
+            # it or added parts (a folded original) that the bare text lacks.
+            if chain is None or not chain.chain:
+                chain = MessageChain().message(text)
+            await ctx.send_message(delivery_session_str, chain)
             # A voice conversation of that chat hears of it too (its model
             # decides whether to tell it).
             from astrbot.core.voice.chat import announce
@@ -126,6 +131,20 @@ async def run_turn_in_session(
     Returns:
         The final answer (possibly empty), or None when the turn was stopped
         or produced no assistant answer.
+    """
+    reply = await run_reply_in_session(ctx, event, cfg, prompt)
+    return None if reply is None else reply[0]
+
+
+async def run_reply_in_session(
+    ctx: Any, event: Any, cfg: dict, prompt: str
+) -> tuple[str, MessageChain | None] | None:
+    """Like :func:`run_turn_in_session`, with the reply's message chain too.
+
+    Returns:
+        The final answer and the chain the response hooks left (plugins may
+        rewrite or extend it), or None when the turn was stopped or produced
+        no assistant answer.
     """
     from astrbot.core.agent.runners.codex.codex_agent_runner import CodexAgentRunner
     from astrbot.core.astr_agent_context import AgentContextWrapper, AstrAgentContext
@@ -173,7 +192,7 @@ async def run_turn_in_session(
     resp = runner.get_final_llm_resp()
     if resp is None or resp.role != "assistant":
         return None
-    return (resp.completion_text or "").strip()
+    return (resp.completion_text or "").strip(), getattr(resp, "result_chain", None)
 
 
 def build_background_prompt(task_result: dict, original_message: str) -> str:

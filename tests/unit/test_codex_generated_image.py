@@ -694,9 +694,9 @@ async def test_a_chat_event_with_a_full_queue_posts_no_busy_note(monkeypatch):
     from astrbot.core.agent.runners.codex import wake
 
     async def busy(ctx, event, cfg, prompt):
-        return runner_mod.BUSY_NOTE
+        return runner_mod.BUSY_NOTE, None
 
-    monkeypatch.setattr(wake, "run_turn_in_session", busy)
+    monkeypatch.setattr(wake, "run_reply_in_session", busy)
     sent = []
 
     class _Ctx:

@@ -264,8 +264,22 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                 return
             await cls._dispatch_send(bot, event, is_group, session_id, ret)
             return
+        # Ordinary segments next to each other (a quote, an @, the text) stay
+        # one message; only the forward and file segments go on their own.
+        pending: list = []
+
+        async def flush() -> None:
+            if not pending:
+                return
+            messages = await cls._parse_onebot_json(MessageChain(list(pending)))
+            pending.clear()
+            if messages:
+                await cls._dispatch_send(bot, event, is_group, session_id, messages)
+                await asyncio.sleep(0.5)
+
         for seg in message_chain.chain:
             if isinstance(seg, Node | Nodes):
+                await flush()
                 # 合并转发消息
                 if isinstance(seg, Node):
                     nodes = Nodes([seg])
@@ -284,13 +298,11 @@ class AiocqhttpMessageEvent(AstrMessageEvent):
                         payload["self_id"] = event["self_id"]
                     await bot.call_action("send_private_forward_msg", **payload)
             elif isinstance(seg, File):
+                await flush()
                 await cls._send_file_segment(bot, event, is_group, session_id, seg)
             else:
-                messages = await cls._parse_onebot_json(MessageChain([seg]))
-                if not messages:
-                    continue
-                await cls._dispatch_send(bot, event, is_group, session_id, messages)
-                await asyncio.sleep(0.5)
+                pending.append(seg)
+        await flush()
 
     @classmethod
     async def _send_file_segment(
