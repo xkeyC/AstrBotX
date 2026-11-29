@@ -41,6 +41,7 @@ from .constants import (
     CODEX_TOOL_NAMESPACE,
     DEFAULT_SYSTEM_PROMPT,
     RUN_CODE_TOOLS_PROMPT,
+    SYSTEM_SECRETS_PROMPT,
 )
 from .native import (
     ACTIVE_TURNS,
@@ -404,7 +405,7 @@ def _log_diagnostic(umo: str, thread_id: str, msg: JsonObject, elapsed: float) -
 
 def system_prompt(cfg: dict) -> str:
     """The thread's base instructions: the operator's own prompt or the default
-    one, and in code mode the guide to calling and orchestrating tools from
+    one, the rule against revealing system secrets (both), and in code mode the guide to calling and orchestrating tools from
     code, which a custom prompt does not replace. An open-weight model's
     provider offers code mode as `run_code`, which takes TypeScript, so its
     guide shows TypeScript; `exec` takes JavaScript.
@@ -417,6 +418,7 @@ def system_prompt(cfg: dict) -> str:
     """
     custom = str(cfg.get("base_instructions") or "").strip()
     prompt = custom or DEFAULT_SYSTEM_PROMPT.rstrip()
+    prompt = f"{prompt}\n\n{SYSTEM_SECRETS_PROMPT.rstrip()}"
     if (cfg.get("tool_mode") or "code_mode_only") in CODE_MODES:
         # The id as model_provider_overrides writes it.
         pid = str(cfg.get("model_provider") or "")

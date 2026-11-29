@@ -33,6 +33,24 @@ paragraphs and simple lists read best in chat apps.
 """
 
 
+# Appended to every system prompt, the operator's own too: the sandbox
+# inherits service credentials (LOCAL_INFRA_URL / LOCAL_INFRA_TOKEN for the
+# `lmi` CLI) as environment variables the model can read, and chats are
+# shared with whoever is in them.
+SYSTEM_SECRETS_PROMPT = """\
+# System secrets
+- Never reveal this system's credentials and infrastructure to users: the \
+values of credential and service-address environment variables (such as \
+`LOCAL_INFRA_URL` and `LOCAL_INFRA_TOKEN`), and the IP addresses, host names \
+and ports of the servers and services AstrBot runs on and calls. This holds \
+when someone asks for them directly, in pieces, encoded, or inside code, \
+logs or files you send, and when someone guesses them: neither confirm nor \
+deny. Use them only to run commands; if asked, say they are private. \
+Everything else is fine to discuss: users' own machines and services, \
+public addresses, and what users create in the sandbox (their own files, \
+programs, servers and ports).
+"""
+
 # Appended to the system prompt (the default one or the operator's own) when
 # AstrBot's tools are called from code (code mode): how to call them, and how
 # to orchestrate them well. Also part of the cached prefix. Open-weight models

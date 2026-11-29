@@ -6,6 +6,7 @@ from astrbot.core.agent.runners.codex.constants import (
     CODE_MODE_TOOLS_PROMPT,
     DEFAULT_SYSTEM_PROMPT,
     RUN_CODE_TOOLS_PROMPT,
+    SYSTEM_SECRETS_PROMPT,
 )
 
 
@@ -80,3 +81,19 @@ def test_lookups_go_to_search_or_research():
         )
         assert "detailed, reliable answer or data, call `tools.research`" in text
         assert "openai_research" not in text and "deepseek_research" not in text
+
+
+def test_every_prompt_forbids_revealing_system_secrets():
+    rule = SYSTEM_SECRETS_PROMPT.rstrip()
+    for cfg in ({}, {"tool_mode": "direct"}, {"base_instructions": "Be brief."}):
+        prompt = system_prompt(cfg)
+        assert rule in prompt
+    custom = system_prompt({"base_instructions": "Be brief."})
+    assert custom.startswith(f"Be brief.\n\n{rule}")
+    text = " ".join(rule.split())
+    assert "environment variables" in text and "IP addresses" in text
+    assert "`LOCAL_INFRA_TOKEN`" in text
+    # Only the system's own: users' and public addresses stay discussable.
+    assert "this system's credentials and infrastructure" in text
+    assert "what users create in the sandbox" in text
+    assert "neither confirm nor deny" in text
