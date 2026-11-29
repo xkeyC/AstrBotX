@@ -485,3 +485,50 @@ async def test_a_refused_trigger_is_dropped_from_the_history():
 
 def test_the_forget_key_is_shared():
     assert runner_mod.GROUP_MESSAGE_FORGET_KEY == gcc.GROUP_MESSAGE_FORGET_KEY
+
+
+@pytest.mark.asyncio
+async def test_a_wake_after_long_silence_gets_only_the_newest_messages(monkeypatch):
+    """The group buffer keeps the newest messages only (50 by default): a wake
+    after hours of chatter is not buried in it, and nothing piles up."""
+    monkeypatch.setattr(
+        gcc.content_moderation,
+        "platform_mode",
+        lambda platform: gcc.content_moderation.MODE_DISABLED,
+    )
+    ctx = _history([])
+    ctx.cfg = lambda event: {
+        "group_message_max_cnt": gcc.DEFAULT_GROUP_MESSAGE_MAX_CNT,
+        "image_caption": False,
+    }
+    count = iter(range(1000))
+
+    async def fmt(event, cfg):
+        return f"[u | ID: 1 | t]:  msg {next(count)}"
+
+    ctx._format_message = fmt
+
+    def message(wake):
+        extras = {}
+        return SimpleNamespace(
+            unified_msg_origin=UMO,
+            is_at_or_wake_command=wake,
+            get_message_type=lambda: gcc.MessageType.GROUP_MESSAGE,
+            get_extra=lambda key, default=None: extras.get(key, default),
+            set_extra=extras.__setitem__,
+        )
+
+    for _ in range(300):
+        await ctx.handle_message(message(False))
+    assert len(ctx.raw_records[UMO]) == 50
+    wake = message(True)
+    await ctx.handle_message(wake)
+    req = _Req()
+    await ctx.on_req_llm(wake, req)
+
+    shown = _shown(req)
+    assert gcc.DEFAULT_GROUP_MESSAGE_MAX_CNT == 50
+    assert len(shown) == 49, "the newest 49 before the waking message"
+    assert shown[-1].endswith("msg 299")
+    assert shown[0].endswith("msg 251")
+    assert list(ctx.raw_records[UMO]) == []

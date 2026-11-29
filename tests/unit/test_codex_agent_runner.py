@@ -290,6 +290,13 @@ def test_a_chat_provider_goes_over_the_chat_wire(tmp_path):
                 # An extra body without the chat wire says nothing.
                 {"id": "r", "base_url": "https://r/v1", "extra_body": {"x": 1}},
                 {"id": "ds", "base_url": "https://api.deepseek.com", "files_api": True},
+                {
+                    "id": "local",
+                    "base_url": "http://192.168.6.116:8731/v1",
+                    "compact_max_output_tokens": "max",
+                },
+                {"id": "n", "base_url": "http://n/v1", "compact_max_output_tokens": 8192},
+                {"id": "bad", "base_url": "http://b/v1", "compact_max_output_tokens": True},
             ],
         }
     )
@@ -308,6 +315,10 @@ def test_a_chat_provider_goes_over_the_chat_wire(tmp_path):
     assert "model_providers.plain.http_headers" not in cfg
     assert cfg["model_provider_options.ds.files_api"] == {"expires_seconds": 86400}
     assert "model_provider_options.go.files_api" not in cfg
+    assert cfg["model_provider_options.local.compact_max_output_tokens"] == "max"
+    assert cfg["model_provider_options.n.compact_max_output_tokens"] == 8192
+    assert "model_provider_options.bad.compact_max_output_tokens" not in cfg
+    assert "model_provider_options.go.compact_max_output_tokens" not in cfg
 
 
 def test_open_model_providers_get_the_open_model_options(tmp_path):

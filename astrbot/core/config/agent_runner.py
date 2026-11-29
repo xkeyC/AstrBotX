@@ -62,6 +62,8 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
         # responses|chat, extra_body: {...} (chat: merged over each request
         # body), headers: {name: value}, compaction: auto|local|remote,
         # files_api: true (images uploaded once to the provider's Files API),
+        # compact_max_output_tokens: "max" or a token count (chat wire: the
+        # max_tokens of local compaction requests; unset: the server's),
         # open_model: true (open-weight model: OpenAI-encrypted history left
         # out, a switch notice, code mode as run_code),
         # models: [{slug, context_window, auto_compact_token_limit,

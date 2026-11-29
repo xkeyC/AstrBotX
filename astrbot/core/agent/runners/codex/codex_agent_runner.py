@@ -260,6 +260,14 @@ def model_provider_overrides(providers: T.Any) -> JsonObject:
         compaction = str(p.get("compaction") or "auto")
         if compaction in ("local", "remote"):
             out[f"model_provider_options.{pid}.compaction"] = compaction
+        # The output limit of local compaction requests (chat wire): a token
+        # count, or "max" for the model's whole window (a local server keeps
+        # what fits after the prompt).
+        limit = p.get("compact_max_output_tokens")
+        if isinstance(limit, str) and limit.strip().lower() == "max":
+            out[f"model_provider_options.{pid}.compact_max_output_tokens"] = "max"
+        elif isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+            out[f"model_provider_options.{pid}.compact_max_output_tokens"] = limit
         # An open-weight model cannot read what OpenAI encrypted (reasoning,
         # server-side compaction): Codex leaves it out, tells the model once
         # that earlier context may be missing, and offers code mode as run_code.

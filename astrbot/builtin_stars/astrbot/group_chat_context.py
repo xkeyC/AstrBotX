@@ -45,7 +45,10 @@ GROUP_HISTORY_HEADER = (
     "names who sent it.\n"
 )
 GROUP_HISTORY_FOOTER = "\n</group_history>"
-DEFAULT_GROUP_MESSAGE_MAX_CNT = 1000
+# The newest group messages kept for the next wake (each goes to one request
+# only). Older ones are dropped as new ones arrive, so a group quiet for the
+# bot for a long time does not bury its next request in chatter.
+DEFAULT_GROUP_MESSAGE_MAX_CNT = 50
 # Event extra holding a coroutine function that puts the group history a
 # request took back, for a request that never reached the model.
 GROUP_HISTORY_RESTORE_KEY = "_group_context_restore"

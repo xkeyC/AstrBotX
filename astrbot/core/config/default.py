@@ -178,7 +178,7 @@ DEFAULT_CONFIG = {
     },
     "provider_ltm_settings": {
         "group_icl_enable": False,
-        "group_message_max_cnt": 1000,
+        "group_message_max_cnt": 50,
         "image_caption": False,
         "image_caption_provider_id": "",
         "group_message_history_enable": False,
@@ -4237,7 +4237,7 @@ CONFIG_METADATA_3 = {
                     },
                     "provider_ltm_settings.group_message_max_cnt": {
                         "description": "注入上下文最大消息数量",
-                        "hint": "传给模型的消息的最大数量。",
+                        "hint": "唤醒时传给模型的最近消息数量（自上次回复以来，每条只传一次）；更早的消息随新消息到来丢弃。",
                         "type": "int",
                         "condition": {
                             "provider_ltm_settings.group_icl_enable": True,
