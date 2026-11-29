@@ -527,8 +527,10 @@ async def _start_sandbox_session(
     )
     tmux_script = (
         f"cd {quoted_workdir} && mkdir -p {quoted_dir} && : > {log} && "
+        # "$PWD" after the cd: a relative workdir given to -c again would be
+        # resolved a second time (or ignored) by tmux.
         f"tmux new-session -d -s {session_id} -x 120 -y 40 "
-        f"-c {quoted_workdir} {shlex.quote(pane)} && "
+        f'-c "$PWD" {shlex.quote(pane)} && '
         f"tmux pipe-pane -o -t {session_id} {shlex.quote(f'cat >> {log}')} && "
         f": > {go_file} && echo tmux-ok || "
         f"{{ tmux kill-session -t {session_id} >/dev/null 2>&1; false; }}"

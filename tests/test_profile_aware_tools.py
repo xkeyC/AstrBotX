@@ -218,7 +218,7 @@ class TestResolveProfile:
 
     @pytest.mark.asyncio
     async def test_falls_back_to_default_on_api_error(self):
-        """API error → graceful fallback to python-default."""
+        """API error → graceful fallback to python-gpu, Bay's default."""
 
         async def _failing_list_profiles():
             raise ConnectionError("Bay unreachable")
@@ -226,11 +226,11 @@ class TestResolveProfile:
         booter = self._make_booter()
         client = SimpleNamespace(list_profiles=_failing_list_profiles)
         result = await booter._resolve_profile(client)
-        assert result == "python-default"
+        assert result == "python-gpu"
 
     @pytest.mark.asyncio
     async def test_falls_back_on_empty_profiles(self):
-        """Empty profile list → python-default."""
+        """Empty profile list → python-gpu."""
 
         async def _empty_list_profiles():
             return SimpleNamespace(items=[])
@@ -238,7 +238,7 @@ class TestResolveProfile:
         booter = self._make_booter()
         client = SimpleNamespace(list_profiles=_empty_list_profiles)
         result = await booter._resolve_profile(client)
-        assert result == "python-default"
+        assert result == "python-gpu"
 
     @pytest.mark.asyncio
     async def test_single_profile_selected(self):

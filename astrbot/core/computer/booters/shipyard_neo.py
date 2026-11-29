@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import posixpath
 import re
 import shlex
 import time
@@ -115,10 +116,16 @@ class NeoShellComponent(ShellComponent):
 
         run_command = command
         if env:
-            env_prefix = " ".join(
-                f"{k}={shlex.quote(str(v))}" for k, v in sorted(env.items())
+            # `export …;` rather than a `K=V cmd` prefix: the command may be a
+            # compound one (the background wrapper's `(cmd) > log 2>&1`),
+            # where a prefix is a syntax error.
+            exports = " ".join(
+                f"{k}={shlex.quote(str(v))}"
+                for k, v in sorted(env.items())
+                if _ENV_NAME_RE.match(str(k))
             )
-            run_command = f"{env_prefix} {run_command}"
+            if exports:
+                run_command = f"export {exports} && {run_command}"
 
         if background:
             run_command = build_detached_shell_command(run_command)
@@ -165,6 +172,23 @@ class NeoShellComponent(ShellComponent):
         }
 
 
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _workspace_path(path: str) -> str:
+    """A path Bay's file API takes: relative to the workspace root.
+
+    Bay rejects absolute paths, even ones inside the workspace, so
+    ``/workspace/out/a.png`` becomes ``out/a.png`` (and ``/workspace`` the
+    root itself). Other paths are passed on unchanged for Bay to judge.
+    """
+    if path == "/workspace" or path == "/workspace/":
+        return "."
+    if path.startswith("/workspace/"):
+        return path[len("/workspace/") :]
+    return path
+
+
 class NeoFileSystemComponent(FileSystemComponent):
     def __init__(self, sandbox: Sandbox, shell: ShellComponent) -> None:
         self._sandbox = sandbox
@@ -177,7 +201,7 @@ class NeoFileSystemComponent(FileSystemComponent):
         mode: int = 0o644,
     ) -> dict[str, Any]:
         _ = mode
-        await self._sandbox.filesystem.write_file(path, content)
+        await self._sandbox.filesystem.write_file(_workspace_path(path), content)
         return {"success": True, "path": path}
 
     async def read_file(
@@ -188,7 +212,7 @@ class NeoFileSystemComponent(FileSystemComponent):
         limit: int | None = None,
     ) -> dict[str, Any]:
         _ = encoding
-        content = await self._sandbox.filesystem.read_file(path)
+        content = await self._sandbox.filesystem.read_file(_workspace_path(path))
         return {
             "success": True,
             "path": path,
@@ -225,7 +249,7 @@ class NeoFileSystemComponent(FileSystemComponent):
         encoding: str = "utf-8",
     ) -> dict[str, Any]:
         _ = encoding
-        content = await self._sandbox.filesystem.read_file(path)
+        content = await self._sandbox.filesystem.read_file(_workspace_path(path))
         occurrences = content.count(old_string)
         if occurrences == 0:
             return {
@@ -239,7 +263,7 @@ class NeoFileSystemComponent(FileSystemComponent):
         else:
             updated = content.replace(old_string, new_string, 1)
             replacements = 1
-        await self._sandbox.filesystem.write_file(path, updated)
+        await self._sandbox.filesystem.write_file(_workspace_path(path), updated)
         return {
             "success": True,
             "path": path,
@@ -255,11 +279,16 @@ class NeoFileSystemComponent(FileSystemComponent):
     ) -> dict[str, Any]:
         _ = mode
         _ = encoding
-        await self._sandbox.filesystem.write_file(path, content)
+        await self._sandbox.filesystem.write_file(_workspace_path(path), content)
         return {"success": True, "path": path}
 
     async def delete_file(self, path: str) -> dict[str, Any]:
-        await self._sandbox.filesystem.delete(path)
+        target = _workspace_path(path)
+        # Bay normalises "tmp/..", "./." & co. to "." and accepts it; Ship
+        # would then empty the whole workspace.
+        if posixpath.normpath(target.lstrip("/") or ".") == ".":
+            raise ValueError("Refusing to delete the workspace root itself.")
+        await self._sandbox.filesystem.delete(target)
         return {"success": True, "path": path}
 
     async def list_dir(
@@ -267,7 +296,7 @@ class NeoFileSystemComponent(FileSystemComponent):
         path: str = ".",
         show_hidden: bool = False,
     ) -> dict[str, Any]:
-        entries = await self._sandbox.filesystem.list_dir(path)
+        entries = await self._sandbox.filesystem.list_dir(_workspace_path(path))
         data = []
         for entry in entries:
             item = _maybe_model_dump(entry)
@@ -390,7 +419,7 @@ class ShipyardNeoBooter(ComputerBooter):
     """
 
     AUTO_SENTINEL = "__auto__"
-    DEFAULT_PROFILE = "python-default"
+    DEFAULT_PROFILE = "python-gpu"
 
     def __init__(
         self,
@@ -552,6 +581,31 @@ class ShipyardNeoBooter(ComputerBooter):
     @property
     def sandbox_id(self) -> str:
         return str(getattr(self._sandbox, "id", "") or "")
+
+    async def get_disk_usage(self) -> dict[str, Any] | None:
+        """Bay's last disk measurement of this sandbox (``GET .../disk``).
+
+        None when the sandbox is not booted or Bay has no disk endpoint
+        (older Bay). Uses the SDK's method when it has one, else the SDK's
+        HTTP client directly, so an older shipyard-neo-sdk works too.
+        """
+        sandbox = self._sandbox
+        if sandbox is None:
+            return None
+        try:
+            getter = getattr(sandbox, "get_disk_usage", None)
+            if callable(getter):
+                return _maybe_model_dump(await getter())
+            http = getattr(sandbox, "_http", None)
+            if http is None:
+                return None
+            payload = await http.get(f"/v1/sandboxes/{self.sandbox_id}/disk")
+            return payload if isinstance(payload, dict) else None
+        except Exception as exc:  # noqa: BLE001 - optional diagnostics
+            logger.debug(
+                "[Computer] No disk usage for sandbox %s: %s", self.sandbox_id, exc
+            )
+            return None
 
     def without_reuse(self) -> ShipyardNeoBooter:
         """A fresh booter with the same settings that creates a new sandbox."""
@@ -806,7 +860,7 @@ class ShipyardNeoBooter(ComputerBooter):
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
         with open(path, "rb") as f:
             content = f.read()
-        remote_path = file_name.lstrip("/")
+        remote_path = _workspace_path(file_name).lstrip("/")
         await self._sandbox.filesystem.upload(remote_path, content)
         logger.info("[Computer] File uploaded to Neo sandbox: %s", remote_path)
         return {
@@ -818,7 +872,9 @@ class ShipyardNeoBooter(ComputerBooter):
     async def download_file(self, remote_path: str, local_path: str) -> None:
         if self._sandbox is None:
             raise RuntimeError("ShipyardNeoBooter is not initialized.")
-        content = await self._sandbox.filesystem.download(remote_path.lstrip("/"))
+        content = await self._sandbox.filesystem.download(
+            _workspace_path(remote_path).lstrip("/")
+        )
         local_dir = os.path.dirname(local_path)
         if local_dir:
             os.makedirs(local_dir, exist_ok=True)

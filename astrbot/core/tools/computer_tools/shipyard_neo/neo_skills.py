@@ -416,6 +416,14 @@ class PromoteSkillCandidateTool(NeoSkillToolBase):
             )
             if result.get("sync_error"):
                 rollback_json = result.get("rollback")
+                if isinstance(rollback_json, dict) and rollback_json.get("skipped"):
+                    return (
+                        "Error promoting skill candidate: the stable release is active, "
+                        "but syncing it to the local skill failed and there was no "
+                        "earlier release to roll back to. Fix the cause and run "
+                        "astrbot_sync_skill_release. "
+                        f"sync_error={result['sync_error']}"
+                    )
                 if rollback_json:
                     return (
                         "Error promoting skill candidate: stable release synced failed; "

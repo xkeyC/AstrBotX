@@ -208,7 +208,7 @@ class ApplyPatchTool(FunctionTool):
                     new_content = apply_hunks(str(read.get("content") or ""), op.hunks)
                     target = op.move_to or path
                     result = await sb.fs.write_file(path=target, content=new_content)
-                    if op.move_to and target != path:
+                    if op.move_to and _same_file_key(target) != _same_file_key(path):
                         await sb.fs.delete_file(path)
                     done.append(
                         f"M {op.path}" + (f" -> {op.move_to}" if op.move_to else "")
@@ -225,3 +225,16 @@ class ApplyPatchTool(FunctionTool):
         except Exception as e:  # noqa: BLE001
             logger.error("apply_patch failed: %s", e)
             return f"Error applying patch: {e}"
+
+
+def _same_file_key(path: str) -> str:
+    """One spelling per file: `/workspace/a.py`, `a.py` and `./a.py` agree.
+
+    A move onto the same file under another spelling must not delete what was
+    just written (sandbox paths are relative to the workspace root).
+    """
+    import posixpath
+
+    if path == "/workspace" or path.startswith("/workspace/"):
+        path = path[len("/workspace") :].lstrip("/") or "."
+    return posixpath.normpath(path)

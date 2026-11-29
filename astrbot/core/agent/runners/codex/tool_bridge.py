@@ -20,6 +20,7 @@ from astrbot.core import content_moderation, logger
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolSet
+from astrbot.core.computer import disk_notice
 from astrbot.core.permission_rules import EVENT_EXTRA_KEY as POLICY_EXTRA_KEY
 from astrbot.core.permission_rules import PermissionPolicy, tool_mcp_server
 from astrbot.core.tools.tool_tasks import TOOL_TASK_TOOL_NAME
@@ -319,6 +320,12 @@ class CodexToolBridge:
                 await agent_hooks.on_tool_end(run_context, tool, args, final)
             except Exception as e:  # noqa: BLE001
                 logger.error("Error in on_tool_end hook: %s", e, exc_info=True)
+            if _uses_sandbox(tool):
+                # A full or filling sandbox disk is told as its own message.
+                try:
+                    disk_notice.check_after_tool(run_context)
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("Sandbox disk check not scheduled: %s", e)
 
         if not items:
             items = [{"type": "inputText", "text": "The tool returned no content."}]
@@ -332,6 +339,14 @@ class CodexToolBridge:
             label=f"{tool.name}, {getattr(event, 'unified_msg_origin', '')}",
         )
         return {"contentItems": items, "success": success}
+
+
+def _uses_sandbox(tool: FunctionTool) -> bool:
+    """Whether the tool works in the chat's sandbox (shell, files, browser...)."""
+    module = type(tool).__module__
+    return module.startswith("astrbot.core.tools.computer_tools") or (
+        module == "astrbot.core.tools.message_tools"
+    )
 
 
 def _text_result(text: str, *, success: bool) -> JsonObject:
