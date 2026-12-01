@@ -1,7 +1,17 @@
+import os
+
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import PlatformMessageHistory
 from astrbot.core.message.components import ComponentType
 from astrbot.core.message.message_event_result import MessageChain
+from astrbot.core.msg_attachments import media_ids
+
+_MEDIA_PART_TYPES = {
+    ComponentType.Image: "image",
+    ComponentType.Record: "record",
+    ComponentType.Video: "video",
+    ComponentType.File: "file",
+}
 
 
 class PlatformMessageHistoryManager:
@@ -38,6 +48,7 @@ class PlatformMessageHistoryManager:
         sender_id: str | None = None,
         sender_name: str | None = None,
         max_messages: int | None = None,
+        message_id: str | None = None,
     ) -> PlatformMessageHistory | None:
         """Store a platform-neutral, path-free representation of a message chain.
 
@@ -49,11 +60,14 @@ class PlatformMessageHistoryManager:
             sender_id: Sender ID reported by the platform.
             sender_name: Sender display name reported by the platform.
             max_messages: Maximum retained rows for this platform and user scope.
+            message_id: The platform's message id, when its attachments can be
+                fetched again by it (see msg_attachments).
 
         Returns:
             The inserted history record, or ``None`` for an empty message chain.
         """
         parts: list[dict] = []
+        att_ids = media_ids(message_id, message_chain.chain) if message_id else {}
         for component in message_chain.chain:
             raw_component_type = component.type
             component_type_name = (
@@ -65,13 +79,17 @@ class PlatformMessageHistoryManager:
                 text = str(getattr(component, "text", ""))
                 if text:
                     parts.append({"type": "plain", "text": text})
-            elif component.type in {
-                ComponentType.Image,
-                ComponentType.Record,
-                ComponentType.Video,
-                ComponentType.File,
-            }:
-                parts.append({"type": "plain", "text": f"[{component_type_name}]"})
+            elif component.type in _MEDIA_PART_TYPES:
+                # Path-free: the kind, a file's base name, and the id
+                # get_msg_attachment fetches it by (when the platform has one).
+                part: dict = {"type": _MEDIA_PART_TYPES[component.type]}
+                if component.type == ComponentType.File:
+                    name = os.path.basename(str(getattr(component, "name", "") or ""))
+                    if name:
+                        part["filename"] = name
+                if att_id := att_ids.get(id(component)):
+                    part["attachment_id"] = att_id
+                parts.append(part)
             elif component.type == ComponentType.At:
                 parts.append(
                     {

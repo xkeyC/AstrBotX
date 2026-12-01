@@ -6,9 +6,9 @@ from sys import maxsize
 import astrbot.api.message_components as Comp
 from astrbot.api import star
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.message_components import Image, Json, Plain
+from astrbot.api.message_components import File, Image, Json, Plain, Record, Video
 from astrbot.api.provider import LLMResponse, ProviderRequest
-from astrbot.core import logger
+from astrbot.core import logger, msg_attachments
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.permission_rate_limit import ACTIVE_REPLY_EXTRA
 from astrbot.core.platform.message_type import MessageType
@@ -176,6 +176,11 @@ class Main(star.Star):
                 sender_id=event.get_sender_id(),
                 sender_name=event.get_sender_name(),
                 max_messages=max_messages,
+                message_id=(
+                    str(event.message_obj.message_id)
+                    if msg_attachments.supports_ids(event)
+                    else None
+                ),
             )
             if history and history.id is not None:
                 event.set_extra("_current_platform_message_history_id", history.id)
@@ -191,7 +196,7 @@ class Main(star.Star):
         message_components = _iter_message_components(event)
         has_context_content = False
         for comp in message_components:
-            if isinstance(comp, Plain | Image | Json):
+            if isinstance(comp, Plain | Image | Json | Record | Video | File):
                 has_context_content = True
                 break
 

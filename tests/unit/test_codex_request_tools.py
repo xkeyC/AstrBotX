@@ -9,6 +9,7 @@ import pytest
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_main_agent import PERSONA_ALLOWED_TOOLS_EXTRA_KEY
 from astrbot.core.pipeline.process_stage.method.agent_sub_stages import codex_request
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.entities import ProviderRequest
 
 
@@ -45,8 +46,16 @@ class _Event:
         return "1"
 
 
-async def _prepared_tools(monkeypatch, allowed, *, skills=None) -> set[str]:
-    event = _Event()
+class _NapCatEvent(_Event):
+    def get_platform_name(self):
+        return "aiocqhttp"
+
+    def get_message_type(self):
+        return MessageType.GROUP_MESSAGE
+
+
+async def _prepared_tools(monkeypatch, allowed, *, skills=None, event=None) -> set[str]:
+    event = event or _Event()
 
     async def decorate(event, req, *_args, **_kwargs):
         event.set_extra(PERSONA_ALLOWED_TOOLS_EXTRA_KEY, allowed)
@@ -121,6 +130,20 @@ async def test_skills_stay_readable_under_a_persona_tool_list(monkeypatch):
     )
 
     assert "astrbot_read_skill" in names
+
+
+@pytest.mark.asyncio
+async def test_napcat_chats_can_fetch_attachments_under_a_persona_tool_list(
+    monkeypatch,
+):
+    names = await _prepared_tools(
+        monkeypatch, {"astrbot_file_read_tool"}, event=_NapCatEvent()
+    )
+
+    assert "get_msg_attachment" in names
+    assert "get_msg_attachment" not in await _prepared_tools(
+        monkeypatch, {"astrbot_file_read_tool"}
+    )
 
 
 def test_codex_patch_and_exec_tools_are_listed_as_builtin():

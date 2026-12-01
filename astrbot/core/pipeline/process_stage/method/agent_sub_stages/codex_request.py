@@ -37,6 +37,7 @@ from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 from astrbot.core.tools.message_tools import (
     GetGroupMessageHistoryTool,
+    GetMsgAttachmentTool,
     SendMessageToUserTool,
 )
 from astrbot.core.utils.media_utils import MediaResolver
@@ -233,6 +234,16 @@ async def prepare_codex_request(
     from astrbot.core.tools.tool_tasks import ToolTaskTool
 
     req.func_tool.add_tool(ToolTaskTool())
+    # Attachment placeholders in group history carry ids on platforms that
+    # can fetch them again; this downloads them into the sandbox. Added after
+    # the persona's tool list like the tools above: a placeholder whose tool
+    # is missing would only invite the model to guess.
+    from astrbot.core import msg_attachments
+
+    if msg_attachments.tool_available(
+        event, plugin_context, config.computer_use_runtime
+    ):
+        req.func_tool.add_tool(GetMsgAttachmentTool())
     # One reader for every runtime: it opens the host copy, or the sandbox copy
     # with the sandbox runtime, so the model never has to locate skill files
     # itself.

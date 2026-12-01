@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import json
 import random
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -24,7 +25,7 @@ from astrbot.api.message_components import (
 )
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
-from astrbot.core import content_moderation
+from astrbot.core import content_moderation, msg_attachments
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
 
 """
@@ -45,6 +46,11 @@ GROUP_HISTORY_HEADER = (
     "names who sent it.\n"
 )
 GROUP_HISTORY_FOOTER = "\n</group_history>"
+# Told when the block has attachments with ids.
+GROUP_HISTORY_ATTACHMENT_NOTE = (
+    "An attachment shown with an id, like [Image id=123:0], can be downloaded "
+    "into your workspace with get_msg_attachment when you need its content.\n"
+)
 # The newest group messages kept for the next wake (each goes to one request
 # only). Older ones are dropped as new ones arrive, so a group quiet for the
 # bot for a long time does not bury its next request in chatter.
@@ -392,7 +398,12 @@ class GroupChatContext:
             # a replayed delta from being stored twice.
             req.add_persistent_context(
                 "group_history",
-                _format_group_history_block(records_to_inject),
+                _format_group_history_block(
+                    records_to_inject,
+                    attachment_tool=msg_attachments.tool_available(
+                        event, getattr(self, "context", None)
+                    ),
+                ),
                 unit_id=injected_ids[-1] if injected_ids and injected_ids[-1] else None,
             )
 
@@ -410,11 +421,22 @@ class GroupChatContext:
         who = f"{name} | ID: {user_id}" if user_id else name
         parts = [f"[{who} | {when.strftime('%Y-%m-%d %H:%M:%S')}]: "]
 
-        for comp in event.get_messages():
+        components = list(event.get_messages())
+        # Attachment ids get_msg_attachment fetches by, where the platform can.
+        with_ids = msg_attachments.supports_ids(event)
+        att_ids = (
+            msg_attachments.media_ids(
+                getattr(event.message_obj, "message_id", None), components
+            )
+            if with_ids
+            else {}
+        )
+        for comp in components:
             if isinstance(comp, Plain):
                 parts.append(f" {comp.text}")
             elif isinstance(comp, Image):
-                if cfg["image_caption"]:
+                att_id = att_ids.get(id(comp))
+                if cfg.get("image_caption"):
                     try:
                         url = comp.url if comp.url else comp.file
                         if not url:
@@ -425,11 +447,14 @@ class GroupChatContext:
                             cfg["image_caption_prompt"],
                             event.unified_msg_origin,
                         )
-                        parts.append(f" [Image: {caption}]")
+                        parts.append(" " + msg_attachments.label(comp, att_id, caption))
                     except Exception as e:
                         logger.error(f"获取图片描述失败: {e}")
+                        parts.append(" " + msg_attachments.label(comp, att_id))
                 else:
-                    parts.append(" [Image]")
+                    parts.append(" " + msg_attachments.label(comp, att_id))
+            elif isinstance(comp, Record | Video | File):
+                parts.append(" " + msg_attachments.label(comp, att_ids.get(id(comp))))
             elif isinstance(comp, Json):
                 card_data = comp.data
                 if isinstance(card_data, dict) and isinstance(
@@ -472,12 +497,25 @@ class GroupChatContext:
                 target = f"{comp.name} (ID: {comp.qq})" if comp.qq else comp.name
                 parts.append(f" [At: {target}]")
             elif isinstance(comp, Reply):
-                if comp.message_str:
+                if (
+                    with_ids
+                    and comp.chain
+                    and any(
+                        isinstance(c, msg_attachments.MEDIA_COMPONENTS)
+                        for c in comp.chain
+                    )
+                ):
+                    # Its text alone would hide what the attachments are.
+                    chain_desc = _describe_chain(comp.chain, getattr(comp, "id", None))
+                    parts.append(f" [Quote({comp.sender_nickname}: {chain_desc})]")
+                elif comp.message_str:
                     parts.append(
                         f" [Quote({comp.sender_nickname}: {_truncate_reply_text(comp.message_str)})]"
                     )
                 elif comp.chain:
-                    chain_desc = _describe_chain(comp.chain)
+                    chain_desc = _describe_chain(
+                        comp.chain, getattr(comp, "id", None) if with_ids else None
+                    )
                     parts.append(f" [Quote({comp.sender_nickname}: {chain_desc})]")
                 else:
                     parts.append(" [Quote]")
@@ -488,23 +526,24 @@ class GroupChatContext:
 _MAX_REPLY_TEXT_LENGTH = 200
 
 
-def _describe_chain(chain: list) -> str:
-    """Summarize message chain content for quoted reply display."""
+def _describe_chain(chain: list, message_id=None) -> str:
+    """Summarize message chain content for quoted reply display.
+
+    Args:
+        chain: The quoted message's components.
+        message_id: The quoted message's id, to give its attachments ids
+            get_msg_attachment fetches by; None where the platform has none.
+    """
+    att_ids = msg_attachments.media_ids(message_id, chain) if message_id else {}
     desc = []
     for c in chain:
         if isinstance(c, Plain) and getattr(c, "text", None):
-            desc.append(c.text)
-        elif isinstance(c, Image):
-            desc.append("[Image]")
+            desc.append(_truncate_reply_text(c.text))
+        elif isinstance(c, Image | Record | Video | File):
+            desc.append(msg_attachments.label(c, att_ids.get(id(c))))
         elif isinstance(c, At):
             name = getattr(c, "name", "") or getattr(c, "qq", "")
             desc.append(f"[At: {name}]")
-        elif isinstance(c, Record):
-            desc.append("[Voice]")
-        elif isinstance(c, Video):
-            desc.append("[Video]")
-        elif isinstance(c, File):
-            desc.append(f"[File: {getattr(c, 'name', '') or ''}]")
         elif isinstance(c, Forward):
             desc.append("[Forward]")
         elif isinstance(c, AtAll):
@@ -556,5 +595,13 @@ def _trim_left(
     return trimmed
 
 
-def _format_group_history_block(records: list[str]) -> str:
-    return GROUP_HISTORY_HEADER + "\n".join(records) + GROUP_HISTORY_FOOTER
+_ATTACHMENT_ID_RE = re.compile(r"\[(?:Image|Voice|Video|File: [^\]]*?) id=-?\d+:\d+")
+
+
+def _format_group_history_block(
+    records: list[str], *, attachment_tool: bool = False
+) -> str:
+    header = GROUP_HISTORY_HEADER
+    if attachment_tool and any(_ATTACHMENT_ID_RE.search(r) for r in records):
+        header += GROUP_HISTORY_ATTACHMENT_NOTE
+    return header + "\n".join(records) + GROUP_HISTORY_FOOTER
