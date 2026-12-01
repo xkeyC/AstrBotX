@@ -56,6 +56,25 @@ class CronMessageEvent(AstrMessageEvent):
         if extras:
             self._extras.update(extras)
 
+    @property
+    def bot(self) -> Any:
+        """The chat platform's client, as a platform's own events carry it.
+
+        Plugin tools reach the platform through ``event.bot`` (aiocqhttp's
+        ``CQHttp``: group files, uploads, member lists...). Scheduled runs and
+        wake-ups (a finished background task, subagent or command) are this
+        synthetic event, so without it those tools fail in exactly the turns
+        that report results. None when the platform is gone or has no client.
+        """
+        get_inst = getattr(self.context_obj, "get_platform_inst", None)
+        if not callable(get_inst):
+            return None
+        try:
+            platform = get_inst(self.session.platform_id)
+            return platform.get_client() if platform is not None else None
+        except Exception:  # noqa: BLE001 - a platform without a usable client
+            return None
+
     async def send(self, message: MessageChain) -> None:
         if message is None:
             return

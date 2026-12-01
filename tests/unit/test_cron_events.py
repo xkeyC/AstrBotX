@@ -115,3 +115,47 @@ async def test_missing_platform_does_not_record_send(cron_event, astrbot_caplog)
     assert event._has_send_oper is False
     metric.assert_not_awaited()
     assert "cannot find platform" in astrbot_caplog.text
+
+
+def _event_on(context) -> CronMessageEvent:
+    return CronMessageEvent(
+        context=context,
+        session=MessageSession.from_str("qq:GroupMessage:123"),
+        message="background task result",
+    )
+
+
+def test_bot_is_the_chat_platforms_client():
+    """Plugin tools reach the platform through event.bot in wake-up turns too."""
+    client = SimpleNamespace(api=SimpleNamespace())
+    platforms = {"qq": SimpleNamespace(get_client=lambda: client)}
+    event = _event_on(SimpleNamespace(get_platform_inst=platforms.get))
+
+    assert event.bot is client
+    assert getattr(event, "bot", None) is client
+
+
+def test_bot_follows_a_restarted_platform():
+    """Looked up on each use: a reconnected adapter's new client is used."""
+    clients = iter([object(), object()])
+    platform = SimpleNamespace(get_client=lambda: next(clients))
+    event = _event_on(SimpleNamespace(get_platform_inst=lambda pid: platform))
+
+    assert event.bot is not event.bot
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        SimpleNamespace(get_platform_inst=lambda pid: None),
+        SimpleNamespace(),
+        SimpleNamespace(
+            get_platform_inst=lambda pid: SimpleNamespace(
+                get_client=lambda: (_ for _ in ()).throw(RuntimeError("down"))
+            )
+        ),
+    ],
+    ids=["platform-gone", "no-lookup", "client-fails"],
+)
+def test_bot_is_none_without_a_usable_client(context):
+    assert getattr(_event_on(context), "bot", "missing") is None
