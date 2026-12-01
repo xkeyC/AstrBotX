@@ -138,5 +138,13 @@
     "unset": "Default (members limited, admins not)",
     "unlimited": "No limit",
     "errorNumber": "Scheduled-task limits must be numbers of 0 or more (whole tasks)"
+  },
+  "turnTimeout": {
+    "title": "Turn timeout",
+    "minutes": "Timeout (minutes)",
+    "hint": "Longest one turn of this group may run, in minutes; must be above 0. Empty inherits; unset everywhere, members get 10 minutes (the Codex turn timeout) and admins 2 hours.",
+    "unset": "Default (members 10 min, admins 2 h)",
+    "errorNumber": "Turn timeout must be a number above 0",
+    "value": "{n} min"
   }
 }

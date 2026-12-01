@@ -137,3 +137,30 @@ def test_scheduled_task_limits_default_by_role_and_are_inherited():
         0,
     )
     assert resolve_policy(rules, facts("3")).cron_limits("member") == (1, 6 * 3600)
+
+
+def test_turn_timeout_defaults_by_role_and_is_inherited():
+    # Unset everywhere: members get the runner's timeout, admins 2 hours.
+    assert DEFAULT_POLICY.turn_timeout("member", 600) == 600
+    assert DEFAULT_POLICY.turn_timeout("admin", 600) == 2 * 3600
+    rules = [
+        {"id": "base", "turn_timeout_minutes": "30"},
+        {"name": "vip", "match": ["p_1"], "inherits": "base"},
+        {"name": "short", "match": ["p_2"], "turn_timeout_minutes": 0.5},
+        {"name": "zero", "match": ["p_3"], "turn_timeout_minutes": 0},
+        {"name": "ops", "match": ["p_4"], "turn_timeout_minutes": 240},
+        {"name": "admins", "match": ["role:admin"], "turn_timeout_minutes": "inherit"},
+    ]
+    assert resolve_policy(rules, facts("1")).turn_timeout("member", 600) == 1800
+    assert resolve_policy(rules, facts("2")).turn_timeout("member", 600) == 30
+    # 0 is not a timeout: it inherits, here down to the role's default.
+    assert resolve_policy(rules, facts("3")).turn_timeout("member", 600) == 600
+    assert (
+        resolve_policy(rules, facts("9", role="admin")).turn_timeout("admin", 600)
+        == 2 * 3600
+    )
+    # A rule overrides the admin default either way.
+    assert (
+        resolve_policy(rules, facts("4", role="admin")).turn_timeout("admin", 600)
+        == 240 * 60
+    )

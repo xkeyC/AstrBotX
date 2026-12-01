@@ -24,6 +24,11 @@ sliding windows; see ``astrbot/core/permission_rate_limit.py``.
 limit. Left unset along the whole chain (and for a sender no rule matches),
 members get one task at most every 6 hours and admins are not limited.
 
+``turn_timeout_minutes`` caps how long one agent turn of the sender may run
+before it is stopped; it must be above 0. Left unset along the whole chain
+(and for a sender no rule matches), members get the runner's ``turn_timeout``
+(10 minutes by default) and admins 2 hours.
+
 Tool permissions are always enforced when a tool is called. Under code mode
 the denied tools are also left out of the set the model can see, which costs
 nothing because deferred tool specs never enter the prompt prefix; without
@@ -51,6 +56,9 @@ MEMORY_DELETE_SCOPE = "memory.delete"
 # Scheduled-task limits of a member whose rules leave them unset.
 MEMBER_CRON_MAX_TASKS = 1
 MEMBER_CRON_MIN_INTERVAL_S = 6 * 3600
+# Turn timeout of an admin whose rules leave it unset; members fall back to
+# the runner's ``turn_timeout``.
+ADMIN_TURN_TIMEOUT_S = 2 * 3600
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,8 @@ class PermissionPolicy:
     # Scheduled-task limits: None for the role's default, 0 for no limit.
     cron_max_tasks: int | None = None
     cron_min_interval_s: int | None = None
+    # Longest one agent turn may run, in seconds; None for the role's default.
+    turn_timeout_s: int | None = None
     # Ids of the rule that matched and the rules it inherited from, in order.
     chain: tuple[str, ...] = ()
 
@@ -99,6 +109,18 @@ class PermissionPolicy:
         if interval is None:
             interval = 0 if admin else MEMBER_CRON_MIN_INTERVAL_S
         return tasks, interval
+
+    def turn_timeout(self, role: str, member_default: float) -> float:
+        """Seconds one agent turn of the sender may run.
+
+        Args:
+            role: The sender's AstrBot role (``admin`` or ``member``).
+            member_default: The runner's own turn timeout, which members get
+                when no rule sets one.
+        """
+        if self.turn_timeout_s:
+            return float(self.turn_timeout_s)
+        return float(ADMIN_TURN_TIMEOUT_S) if role == "admin" else member_default
 
     @property
     def is_default(self) -> bool:
@@ -278,6 +300,9 @@ def policy_from_rule(rule: dict, rules: list[dict] | None) -> PermissionPolicy:
     interval_h = _nearest(
         chain, lambda r: _as_opt_number(r.get("cron_min_interval_hours")), None
     )
+    timeout_min = _nearest(
+        chain, lambda r: _as_opt_number(r.get("turn_timeout_minutes")) or None, None
+    )
     return PermissionPolicy(
         rule_name=str(rule.get("name") or ""),
         tools_allow=names("tools_allow"),
@@ -291,6 +316,7 @@ def policy_from_rule(rule: dict, rules: list[dict] | None) -> PermissionPolicy:
         rate_limit_reply=text("rate_limit_reply"),
         cron_max_tasks=None if max_tasks is None else int(max_tasks),
         cron_min_interval_s=None if interval_h is None else round(interval_h * 3600),
+        turn_timeout_s=None if timeout_min is None else max(1, round(timeout_min * 60)),
         chain=tuple(rule_id(r) for r in chain),
     )
 

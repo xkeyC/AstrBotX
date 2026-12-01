@@ -366,6 +366,22 @@
                   density="comfortable"
                 />
               </div>
+
+              <div class="section-label">{{ tm('turnTimeout.title') }}</div>
+              <div class="dashboard-form-grid">
+                <v-text-field
+                  v-model="rule.turn_timeout_minutes"
+                  type="number"
+                  min="0"
+                  :label="tm('turnTimeout.minutes')"
+                  :placeholder="tm('turnTimeout.unset')"
+                  :hint="tm('turnTimeout.hint')"
+                  :error="!timeoutOk(rule.turn_timeout_minutes)"
+                  persistent-hint
+                  variant="outlined"
+                  density="comfortable"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -486,6 +502,8 @@ type RuleRow = {
   // Scheduled-task limits; '' inherits (unset everywhere: the role's default).
   cron_max_tasks: string
   cron_min_interval_hours: string
+  // Turn timeout in minutes, above 0; '' inherits (unset everywhere: the role's default).
+  turn_timeout_minutes: string
 }
 
 type Facts = { sender_id: string; group_id: string; role: string }
@@ -509,7 +527,8 @@ const KNOWN_KEYS = [
   'model',
   'global_memory',
   'cron_max_tasks',
-  'cron_min_interval_hours'
+  'cron_min_interval_hours',
+  'turn_timeout_minutes'
 ]
 
 const { tm } = useModuleI18n('features/permissions')
@@ -798,6 +817,10 @@ function policyLines(rule: RuleRow | undefined): { label: string; value: string 
     {
       label: tm('cronLimit.interval'),
       value: nearest((r) => cronText(r.cron_min_interval_hours), tm('cronLimit.unset'))
+    },
+    {
+      label: tm('turnTimeout.title'),
+      value: nearest((r) => timeoutText(r.turn_timeout_minutes), tm('turnTimeout.unset'))
     }
   ]
 }
@@ -818,6 +841,9 @@ function ruleSummary(rule: RuleRow): string {
   if (cronText(rule.cron_max_tasks)) parts.push(`${tm('cronLimit.maxTasks')}: ${cronText(rule.cron_max_tasks)}`)
   if (cronText(rule.cron_min_interval_hours)) {
     parts.push(`${tm('cronLimit.interval')}: ${cronText(rule.cron_min_interval_hours)}`)
+  }
+  if (timeoutText(rule.turn_timeout_minutes)) {
+    parts.push(`${tm('turnTimeout.title')}: ${timeoutText(rule.turn_timeout_minutes)}`)
   }
   return parts.join(' · ')
 }
@@ -845,7 +871,8 @@ function emptyRule(): RuleRow {
     rate_limits: [],
     rate_limit_reply: '',
     cron_max_tasks: '',
-    cron_min_interval_hours: ''
+    cron_min_interval_hours: '',
+    turn_timeout_minutes: ''
   }
 }
 
@@ -969,6 +996,20 @@ function cronValue(raw: unknown): string {
   return cronValid(raw) ? String(Number(raw)) : ''
 }
 
+/** A turn timeout set on a rule: a number of minutes above 0. */
+function timeoutValid(value: unknown): boolean {
+  return cronValid(value) && Number(String(value).trim()) > 0
+}
+
+/** Empty (inherit) or valid. */
+function timeoutOk(value: unknown): boolean {
+  return String(value ?? '').trim() === '' || timeoutValid(value)
+}
+
+function timeoutText(value: string): string {
+  return timeoutValid(value) ? tm('turnTimeout.value', { n: Number(value) }) : ''
+}
+
 /** A limit set on a rule, for display ('' when it inherits). */
 function cronText(value: string): string {
   if (!cronValid(value)) return ''
@@ -1010,7 +1051,8 @@ function normalizeRule(raw: Record<string, unknown>): RuleRow {
     rate_limits: limits.map((l) => toRateRow(l.window, l.count)),
     rate_limit_reply: str(raw.rate_limit_reply),
     cron_max_tasks: cronValue(raw.cron_max_tasks),
-    cron_min_interval_hours: cronValue(raw.cron_min_interval_hours)
+    cron_min_interval_hours: cronValue(raw.cron_min_interval_hours),
+    turn_timeout_minutes: timeoutValid(raw.turn_timeout_minutes) ? String(Number(raw.turn_timeout_minutes)) : ''
   }
 }
 
@@ -1054,7 +1096,8 @@ function rulesPayload(rows: RuleRow[]) {
     cron_max_tasks: cronValid(r.cron_max_tasks) ? Number(r.cron_max_tasks) : 'inherit',
     cron_min_interval_hours: cronValid(r.cron_min_interval_hours)
       ? Number(r.cron_min_interval_hours)
-      : 'inherit'
+      : 'inherit',
+    turn_timeout_minutes: timeoutValid(r.turn_timeout_minutes) ? Number(r.turn_timeout_minutes) : 'inherit'
   }))
 }
 
@@ -1096,6 +1139,7 @@ async function confirmProblems(): Promise<boolean> {
     if ((tasks && !(cronValid(tasks) && Number.isInteger(Number(tasks)))) || (hours && !cronValid(hours))) {
       errs.push(tm('cronLimit.errorNumber'))
     }
+    if (!timeoutOk(rule.turn_timeout_minutes)) errs.push(tm('turnTimeout.errorNumber'))
     if (errs.length) problems.push(`#${idx + 1} ${ruleLabel(rule, idx)}: ${errs.join('; ')}`)
   })
   if (!problems.length) return true

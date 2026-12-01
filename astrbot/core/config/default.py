@@ -3478,6 +3478,7 @@ CONFIG_METADATA_3 = {
                     "agent_runner.config.turn_timeout": {
                         "description": "单轮超时（秒）",
                         "type": "int",
+                        "hint": "普通成员一轮对话最长运行时间。管理员默认 2 小时；权限管理里的权限组可单独覆盖。",
                     },
                 },
             },

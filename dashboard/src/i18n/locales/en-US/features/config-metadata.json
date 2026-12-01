@@ -41,7 +41,7 @@
         "memory_enabled": {"description": "Enable Codex Memories", "hint": "Each chat gets its own memories; only private chats of users granted global memory may write to the shared store, group chats stay local."},
         "memory_auto_consolidate": {"description": "Consolidate Memories Periodically", "hint": "When off, only immediate notes are kept and nothing is consolidated in the background (consolidation needs the codex executable)."},
         "tool_call_timeout": {"description": "Tool Call Timeout (seconds)", "hint": "In a Codex chat, a local plugin tool running longer than this is not stopped: it keeps running in the background, and the model is reminded and decides whether to wait for its result or cancel it (astrbot_tool_task). MCP tools, and tools in a plugin's own LLM calls, are still stopped at the timeout."},
-        "turn_timeout": {"description": "Turn Timeout (seconds)"}
+        "turn_timeout": {"description": "Turn Timeout (seconds)", "hint": "Longest a member's turn may run. Admins default to 2 hours; permission groups in Permissions can override it."}
       } }
     },
     "ai": {

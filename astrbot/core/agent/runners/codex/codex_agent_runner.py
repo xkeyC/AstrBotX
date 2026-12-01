@@ -1220,7 +1220,11 @@ class CodexAgentRunner(BaseAgentRunner[TContext]):
         engine = await CodexEngine.get(engine_options(self.cfg))
         self._engine = engine
         show_commentary = bool(self.cfg.get("show_commentary"))
-        timeout = float(self.cfg.get("turn_timeout") or 600)
+        event = self._event()
+        timeout = event_policy(event).turn_timeout(
+            str(getattr(event, "role", "") or "member"),
+            float(self.cfg.get("turn_timeout") or 600),
+        )
         max_queued = int(self.cfg.get("max_queued_turns") or 0)
 
         try:
