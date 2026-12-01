@@ -503,8 +503,32 @@ def _read_task_file(role: str, value: TaskFile) -> tuple[str, bytes, str]:
     if isinstance(value, bytes | bytearray):
         return role, bytes(value), "application/octet-stream"
     path = Path(value)
-    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return path.name, path.read_bytes(), mime
+    return path.name, path.read_bytes(), _guess_mime(path.name)
+
+
+# Types that mimetypes names differently by host (Windows reads the registry,
+# Linux /etc/mime.types or Python's own table: .wav is audio/wav on one and
+# audio/x-wav on another). Infra gets the same type from every host.
+_FIXED_MIME_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".pdf": "application/pdf",
+}
+
+
+def _guess_mime(name: str) -> str:
+    fixed = _FIXED_MIME_TYPES.get(Path(name).suffix.lower())
+    if fixed:
+        return fixed
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
 def _task_output(task_kind: str, result: Any) -> dict:
