@@ -10,7 +10,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from astrbot.core import logger
+from astrbot.core import logger, msg_attachments
 from astrbot.core.agent.context.persistent_context import MESSAGE_META_UNIT
 from astrbot.core.agent.mcp_client import MCPTool
 from astrbot.core.agent.message import TextPart
@@ -927,6 +927,9 @@ async def _process_quote_message(
             event,
             quote,
             settings=quoted_message_settings,
+            # With ids where get_msg_attachment is offered: the model can
+            # download a quoted video, voice or file it is not given.
+            attachment_ids=msg_attachments.tool_available(event, plugin_context),
         )
         or quote.message_str
         or "[Empty Text]"

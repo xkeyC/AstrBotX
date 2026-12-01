@@ -603,8 +603,8 @@ class GetMsgAttachmentTool(FunctionTool[AstrAgentContext]):
     description: str = (
         "Download an attachment (image, voice, video or file) of an earlier "
         "message in this group into your workspace. Placeholders in the group "
-        "history (also in messages it quotes) and get_group_message_history "
-        "carry its id, "
+        "history, in quoted messages (also the one the message you are "
+        "answering quotes) and in get_group_message_history carry its id, "
         "e.g. [Image id=123456:0] or [File: a.pdf id=123456:1]. Returns the "
         "saved path; open it with your file or code tools (voice is saved as "
         "mp3). Attachments of the message you are answering are already given "

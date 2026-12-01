@@ -520,3 +520,48 @@ async def test_extract_quoted_message_nested_forward_id_is_resolved():
 
     images = await extract_quoted_message_images(event)
     assert images == [nested_image]
+
+
+@pytest.mark.asyncio
+async def test_quoted_attachments_carry_ids_when_asked():
+    from astrbot.core.message.components import File, Record, Video
+
+    reply = Reply(
+        id="555",
+        chain=[
+            Plain(text="look"),
+            Image(file="a.jpg"),
+            Video(file="v.mp4"),
+            Record(file="r.amr"),
+            File(name="doc.pdf", url="https://f"),
+        ],
+    )
+    event = _make_event(reply)
+    text = await extract_quoted_message_text(event, attachment_ids=True)
+    assert text == (
+        "look[Image id=555:0][Video id=555:1][Voice id=555:2][File: doc.pdf id=555:3]"
+    )
+    # Not asked (another platform, no tool): plain placeholders as before.
+    plain = await extract_quoted_message_text(event)
+    assert "id=" not in plain and "[Video]" in plain
+
+
+@pytest.mark.asyncio
+async def test_quoted_attachments_fetched_by_get_msg_carry_ids():
+    reply = Reply(id="777", chain=[Plain(text="[Forward Message]")])
+    event = _make_event(
+        reply,
+        responses={
+            ("get_msg", "777"): {
+                "data": {
+                    "message": [
+                        {"type": "text", "data": {"text": "clip"}},
+                        {"type": "video", "data": {"file": "x", "url": "https://v"}},
+                        {"type": "file", "data": {"file": "a.zip", "file_id": "f"}},
+                    ]
+                }
+            }
+        },
+    )
+    text = await extract_quoted_message_text(event, attachment_ids=True)
+    assert "[Video id=777:0]" in text and "[File:a.zip id=777:1]" in text

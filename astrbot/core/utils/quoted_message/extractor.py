@@ -78,9 +78,12 @@ class QuotedMessageExtractor:
         self,
         event: AstrMessageEvent,
         settings: QuotedMessageParserSettings = SETTINGS,
+        attachment_ids: bool = False,
     ):
         self._event = event
         self._settings = settings
+        # Whether quoted attachments are shown with get_msg_attachment ids.
+        self._attachment_ids = attachment_ids
         self._reply_parser = ReplyChainParser(settings=settings)
         self._payload_parser = OneBotPayloadParser(settings=settings)
         self._client = OneBotClient(event, settings=settings)
@@ -98,7 +101,9 @@ class QuotedMessageExtractor:
         if not reply:
             return None
 
-        embedded_text = self._reply_parser.extract_text_from_reply_component(reply)
+        embedded_text = self._reply_parser.extract_text_from_reply_component(
+            reply, attachment_ids=self._attachment_ids
+        )
         if (
             getattr(getattr(self._event, "platform_meta", None), "name", None) == "lark"
             and self._event.get_extra("lark_quoted_post_id") == str(reply.id)
@@ -136,7 +141,9 @@ class QuotedMessageExtractor:
                 forward_image_refs=[],
             )
 
-        parsed = self._payload_parser.parse_get_msg_payload(msg_payload)
+        parsed = self._payload_parser.parse_get_msg_payload(
+            msg_payload, reply_id_str if self._attachment_ids else None
+        )
         forward_texts, forward_images = await _collect_text_and_images_from_forward_ids(
             self._client,
             self._payload_parser,
@@ -203,10 +210,11 @@ async def extract_quoted_message_text(
     event: AstrMessageEvent,
     reply_component: Reply | None = None,
     settings: QuotedMessageParserSettings | None = None,
+    attachment_ids: bool = False,
 ) -> str | None:
-    return await QuotedMessageExtractor(event, settings=settings or SETTINGS).text(
-        reply_component
-    )
+    return await QuotedMessageExtractor(
+        event, settings=settings or SETTINGS, attachment_ids=attachment_ids
+    ).text(reply_component)
 
 
 async def extract_quoted_message_images(

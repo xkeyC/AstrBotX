@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any, TypedDict
 
+from astrbot.core import msg_attachments
 from astrbot.core.message.components import (
     At,
     AtAll,
@@ -13,6 +14,7 @@ from astrbot.core.message.components import (
     Node,
     Nodes,
     Plain,
+    Record,
     Reply,
     Video,
 )
@@ -112,15 +114,29 @@ def _extract_image_refs_from_component_chain(
     return normalize_and_dedupe_strings(image_refs)
 
 
+def _media_text(seg: Any, att_ids: dict[int, str], plain: str) -> str:
+    """A media part as text: with its attachment id when it has one."""
+    att_id = att_ids.get(id(seg))
+    return msg_attachments.label(seg, att_id) if att_id else plain
+
+
 def _extract_text_from_component_chain(
     chain: list[Any] | None,
     *,
     depth: int = 0,
     settings: QuotedMessageParserSettings = SETTINGS,
+    message_id: str | None = None,
 ) -> str | None:
+    """Text of a quoted message's components.
+
+    Args:
+        message_id: The quoted message's id, to give its attachments the ids
+            get_msg_attachment fetches by; None where they get none.
+    """
     if not isinstance(chain, list) or depth > settings.max_component_chain_depth:
         return None
 
+    att_ids = msg_attachments.media_ids(message_id, chain) if message_id else {}
     parts: list[str] = []
     for seg in chain:
         if isinstance(seg, Plain):
@@ -134,12 +150,14 @@ def _extract_text_from_component_chain(
         elif isinstance(seg, AtAll):
             parts.append("@all")
         elif isinstance(seg, Image):
-            parts.append("[Image]")
+            parts.append(_media_text(seg, att_ids, "[Image]"))
+        elif isinstance(seg, Record):
+            parts.append(_media_text(seg, att_ids, "[Voice]"))
         elif isinstance(seg, Video):
-            parts.append("[Video]")
+            parts.append(_media_text(seg, att_ids, "[Video]"))
         elif isinstance(seg, File):
             file_name = seg.name or "file"
-            parts.append(f"[File:{file_name}]")
+            parts.append(_media_text(seg, att_ids, f"[File:{file_name}]"))
         elif isinstance(seg, Forward):
             parts.append("[Forward Message]")
         elif isinstance(seg, Reply):
@@ -147,6 +165,7 @@ def _extract_text_from_component_chain(
                 seg,
                 depth=depth + 1,
                 settings=settings,
+                attachment_ids=message_id is not None,
             )
             if nested:
                 parts.append(nested)
@@ -196,13 +215,16 @@ def _extract_text_from_reply_component(
     *,
     depth: int = 0,
     settings: QuotedMessageParserSettings = SETTINGS,
+    attachment_ids: bool = False,
 ) -> str | None:
+    reply_id = str(getattr(reply, "id", "") or "") if attachment_ids else ""
     for attr in ("chain", "message", "origin", "content"):
         payload = getattr(reply, attr, None)
         text = _extract_text_from_component_chain(
             payload,
             depth=depth,
             settings=settings,
+            message_id=reply_id or None,
         )
         if text:
             return text
@@ -265,10 +287,19 @@ def _parse_onebot_segments(
     segments: list[Any],
     *,
     settings: QuotedMessageParserSettings = SETTINGS,
+    message_id: str | None = None,
 ) -> ParsedOneBotPayload:
     text_parts: list[str] = []
     forward_ids: list[str] = []
     image_refs: list[str] = []
+    media_index = 0
+
+    def with_id(text: str) -> str:
+        # "[Image]" -> "[Image id=123:0]": numbered like get_msg_attachment.
+        nonlocal media_index
+        att_id = msg_attachments.make_id(message_id, media_index)
+        media_index += 1
+        return f"{text[:-1]} id={att_id}]" if att_id and message_id else text
 
     for seg in segments:
         if not isinstance(seg, dict):
@@ -282,12 +313,14 @@ def _parse_onebot_segments(
             if isinstance(text, str) and text:
                 text_parts.append(text)
         elif seg_type == "image":
-            text_parts.append("[Image]")
+            text_parts.append(with_id("[Image]"))
             candidate = seg_data.get("url") or seg_data.get("file")
             if isinstance(candidate, str) and candidate.strip():
                 image_refs.append(candidate.strip())
+        elif seg_type == "record":
+            text_parts.append(with_id("[Voice]"))
         elif seg_type == "video":
-            text_parts.append("[Video]")
+            text_parts.append(with_id("[Video]"))
         elif seg_type == "file":
             file_name = (
                 seg_data.get("name")
@@ -295,7 +328,7 @@ def _parse_onebot_segments(
                 or seg_data.get("file")
                 or "file"
             )
-            text_parts.append(f"[File:{file_name}]")
+            text_parts.append(with_id(f"[File:{file_name}]"))
             candidate_url = seg_data.get("url", "")
             if (
                 isinstance(candidate_url, str)
@@ -412,11 +445,14 @@ def _parse_onebot_get_msg_payload(
     payload: dict[str, Any],
     *,
     settings: QuotedMessageParserSettings = SETTINGS,
+    message_id: str | None = None,
 ) -> ParsedOneBotPayload:
     data = _unwrap_onebot_data(payload)
     segments = data.get("message") or data.get("messages")
     if isinstance(segments, list):
-        return _parse_onebot_segments(segments, settings=settings)
+        return _parse_onebot_segments(
+            segments, settings=settings, message_id=message_id
+        )
 
     text: str | None = None
     if isinstance(segments, str) and segments.strip():
@@ -469,11 +505,13 @@ class ReplyChainParser:
         reply: Reply,
         *,
         depth: int = 0,
+        attachment_ids: bool = False,
     ) -> str | None:
         return _extract_text_from_reply_component(
             reply,
             depth=depth,
             settings=self._settings,
+            attachment_ids=attachment_ids,
         )
 
     def extract_image_refs_from_reply_component(
@@ -493,8 +531,12 @@ class OneBotPayloadParser:
     def __init__(self, settings: QuotedMessageParserSettings = SETTINGS):
         self._settings = settings
 
-    def parse_get_msg_payload(self, payload: dict[str, Any]) -> ParsedOneBotPayload:
-        return _parse_onebot_get_msg_payload(payload, settings=self._settings)
+    def parse_get_msg_payload(
+        self, payload: dict[str, Any], message_id: str | None = None
+    ) -> ParsedOneBotPayload:
+        return _parse_onebot_get_msg_payload(
+            payload, settings=self._settings, message_id=message_id
+        )
 
     def parse_get_forward_payload(
         self,
