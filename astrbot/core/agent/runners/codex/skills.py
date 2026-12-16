@@ -25,6 +25,7 @@ from astrbot.core.skills.skill_manager import (
     SANDBOX_SKILLS_ROOT,
     SANDBOX_WORKSPACE_ROOT,
     SkillInfo,
+    sandbox_skill_directory,
 )
 
 READ_SKILL_TOOL = "astrbot_read_skill"
@@ -54,8 +55,14 @@ Announce which skill you are using in one short line.
 best fallback."""
 
 
-def sandbox_skill_dir(name: str) -> str:
-    return f"{SANDBOX_WORKSPACE_ROOT}/{SANDBOX_SKILLS_ROOT}/{name}"
+def sandbox_skill_dir(skill: SkillInfo) -> str:
+    """The skill's folder in the sandbox, where the skill sync puts it.
+
+    Plugin skills sit under a per-plugin folder, so the name alone is not
+    enough to find them.
+    """
+    directory = sandbox_skill_directory(skill.name, skill.resource_ref.source_id)
+    return f"{SANDBOX_WORKSPACE_ROOT}/{SANDBOX_SKILLS_ROOT}/{directory}"
 
 
 def build_codex_skills_prompt(
@@ -74,11 +81,7 @@ def build_codex_skills_prompt(
     lines = []
     for skill in skills:
         description = (skill.description or "Read SKILL.md for details.").strip()
-        where = (
-            f" (sandbox: {sandbox_skill_dir(skill.name)}/SKILL.md)"
-            if in_sandbox
-            else ""
-        )
+        where = f" (sandbox: {sandbox_skill_dir(skill)}/SKILL.md)" if in_sandbox else ""
         lines.append(f"- {skill.name}: {description}{where}")
     location = (
         "Skill files live in the sandbox, so run a skill's scripts there "
@@ -164,7 +167,7 @@ async def read_sandbox_skill_file(
     parts = _relative_path(rel_path)
     if parts is None or any(part in ("", ".") for part in parts):
         return "error: path must be relative to the skill directory."
-    target = "/".join([sandbox_skill_dir(skill.name), *parts])
+    target = "/".join([sandbox_skill_dir(skill), *parts])
     quoted = shlex.quote(target)
     # One round trip: a folder is listed, a file is read up to the cap.
     command = (
@@ -191,7 +194,7 @@ async def read_skill(event: Any, context: Any, name: str, rel_path: str = "") ->
         return "error: no skills are offered for this message."
     if not event.get_extra(SKILLS_IN_SANDBOX_EXTRA):
         return read_skill_file(skills, name, rel_path)
-    from astrbot.core.computer.computer_client import get_booter
+    from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 
     try:
         booter = await get_booter(context, event.unified_msg_origin)

@@ -1,5 +1,5 @@
 {
-  "welcome": "ようこそ",
+  "welcome": "概要",
   "dashboard": "ダッシュボード",
   "platforms": "ボット",
   "providers": "モデルプロバイダー",
@@ -25,6 +25,7 @@
   },
   "config": "設定ファイル",
   "chat": "チャット",
+  "backToNavigation": "ナビゲーションに戻る",
   "botMode": "ボット",
   "options": "オプション",
   "cron": "スケジュールタスク",

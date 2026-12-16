@@ -2,8 +2,8 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from astrbot.core.tools.computer_tools import fs as fs_tools
-from astrbot.core.tools.computer_tools.util import reject_secret_path
+from astrbot.core.astr_agent_runtime.tools.computer_tools import fs as fs_tools
+from astrbot.core.astr_agent_runtime.tools.computer_tools.util import reject_secret_path
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_config_path,
     get_astrbot_data_path,
@@ -51,7 +51,7 @@ def test_upload_tool_refuses_credentials(monkeypatch):
 
 
 def test_send_tool_only_allows_astrbot_owned_dirs():
-    from astrbot.core.tools import message_tools
+    from astrbot.core.astr_agent_runtime.tools import message_tools
     from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
     event = SimpleNamespace(unified_msg_origin="qq:FriendMessage:1", role="admin")

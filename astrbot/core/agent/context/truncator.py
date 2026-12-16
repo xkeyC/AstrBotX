@@ -1,5 +1,6 @@
+from typing import cast
+
 from ..message import Message
-from .persistent_context import is_context_message
 from .round_utils import split_into_rounds
 
 
@@ -15,18 +16,6 @@ class ContextTruncator:
         )
 
     @staticmethod
-    def _has_reply(round_messages: list[Message]) -> bool:
-        """Check whether a round already holds the assistant's final reply.
-
-        An assistant message that only calls tools is not a reply yet: a round
-        still in its tool loop is the request being answered.
-        """
-        return any(
-            message.role == "assistant" and not message.tool_calls
-            for message in round_messages
-        )
-
-    @staticmethod
     def _split_system_rest(
         messages: list[Message],
     ) -> tuple[list[Message], list[Message]]:
@@ -35,7 +24,7 @@ class ContextTruncator:
         Returns:
             tuple: (system_messages, non_system_messages)
         """
-        first_non_system = 0
+        first_non_system = len(messages)
         for i, msg in enumerate(messages):
             if msg.role != "system":
                 first_non_system = i
@@ -117,17 +106,21 @@ class ContextTruncator:
         keep_most_recent_turns: int,
         drop_turns: int = 1,
     ) -> list[Message]:
-        """
-        Turn-based truncation strategy, which drops the oldest turns while keeping the most recent N turns.
-        A turn starts at a user message, together with the context message right
-        before it (anchors, message units), and runs through the assistant's
-        reply and tool calls.
-        This method ensures that the truncated context list conforms to OpenAI's context format.
+        """Keep the most recent complete user turns when the limit is exceeded.
+
+        A turn starts at a user input and includes all subsequent assistant
+        messages, tool calls, tool results and generated user-role messages
+        until the next user input. A pre-user fragment does not count as a turn
+        and is discarded when truncation occurs.
+        The current, possibly unfinished turn counts towards the limit and is
+        always retained along with the leading system messages.
 
         Args:
             messages: The original list of messages in the context.
             keep_most_recent_turns: The number of most recent turns to keep. If set to -1, it means keeping all turns (no truncation).
-            drop_turns: The number of turns to drop from the beginning.
+            drop_turns: Additional retention reduction on overflow. Retains
+                ``keep_most_recent_turns - drop_turns + 1`` turns, with a minimum
+                of one so the current task is not discarded.
 
         Returns:
             The truncated list of messages.
@@ -136,31 +129,15 @@ class ContextTruncator:
             return messages
 
         system_messages, non_system_messages = self._split_system_rest(messages)
-        rounds = split_into_rounds(non_system_messages)
-        # The request still being answered is not a finished turn: it is neither
-        # counted nor dropped.
-        in_flight = rounds.pop() if rounds and not self._has_reply(rounds[-1]) else []
+        rounds = cast(list[list[Message]], split_into_rounds(non_system_messages))
+        if rounds and (rounds[0][0].role != "user" or rounds[0][0]._turn_continuation):
+            rounds = rounds[1:]
 
-        if len(rounds) <= keep_most_recent_turns:
+        if len(rounds) <= max(1, keep_most_recent_turns):
             return messages
 
-        num_to_keep = keep_most_recent_turns - drop_turns + 1
-        kept_rounds = rounds[-num_to_keep:] if num_to_keep > 0 else []
-        truncated_contexts = [
-            message for round_messages in kept_rounds for message in round_messages
-        ] + in_flight
-
-        # Find the first user message
-        index = next(
-            (i for i, item in enumerate(truncated_contexts) if item.role == "user"),
-            None,
-        )
-        if index is not None and index > 0:
-            truncated_contexts = truncated_contexts[index:]
-
-        result = self._ensure_user_message(
-            system_messages, truncated_contexts, messages
-        )
+        num_to_keep = max(1, keep_most_recent_turns - drop_turns + 1)
+        result = system_messages + [msg for rnd in rounds[-num_to_keep:] for msg in rnd]
         return self.fix_messages(result)
 
     def truncate_by_dropping_oldest_turns(
@@ -168,31 +145,32 @@ class ContextTruncator:
         messages: list[Message],
         drop_turns: int = 1,
     ) -> list[Message]:
-        """Drop the oldest N turns, regardless of the number of turns to keep."""
+        """Drop the oldest complete user turns while preserving the latest one.
+
+        A pre-user fragment is discarded along with the removed turns and
+        does not count towards the number of turns dropped.
+
+        Args:
+            messages: Context including any leading system messages.
+            drop_turns: Number of oldest turns to remove. Nonpositive values
+                disable truncation; at least the latest complete turn is kept.
+
+        Returns:
+            Context with leading system messages and the retained turns.
+        """
         if drop_turns <= 0:
             return messages
 
         system_messages, non_system_messages = self._split_system_rest(messages)
-        rounds = split_into_rounds(non_system_messages)
-        # The request still being answered always survives.
-        in_flight = rounds.pop() if rounds and not self._has_reply(rounds[-1]) else []
-        truncated_non_system = [
-            message
-            for round_messages in rounds[drop_turns:]
-            for message in round_messages
-        ] + in_flight
+        rounds = cast(list[list[Message]], split_into_rounds(non_system_messages))
+        if rounds and (rounds[0][0].role != "user" or rounds[0][0]._turn_continuation):
+            rounds = rounds[1:]
 
-        # Find the first user message
-        index = next(
-            (i for i, item in enumerate(truncated_non_system) if item.role == "user"),
-            None,
-        )
-        if index is not None:
-            truncated_non_system = truncated_non_system[index:]
+        if len(rounds) <= 1:
+            return messages
 
-        result = self._ensure_user_message(
-            system_messages, truncated_non_system, messages
-        )
+        num_to_drop = min(drop_turns, len(rounds) - 1)
+        result = system_messages + [msg for rnd in rounds[num_to_drop:] for msg in rnd]
         return self.fix_messages(result)
 
     def truncate_by_halving(
@@ -209,22 +187,15 @@ class ContextTruncator:
         if messages_to_delete == 0:
             return messages
 
-        # Start at the first user message after the cut, moving back over the
-        # context messages right before it so a prompt keeps its context.
-        start = next(
-            (
-                index
-                for index in range(messages_to_delete, len(non_system_messages))
-                if non_system_messages[index].role == "user"
-            ),
+        truncated_non_system = non_system_messages[messages_to_delete:]
+
+        # Find the first user message
+        index = next(
+            (i for i, item in enumerate(truncated_non_system) if item.role == "user"),
             None,
         )
-        if start is None:
-            truncated_non_system = non_system_messages[messages_to_delete:]
-        else:
-            while start > 0 and is_context_message(non_system_messages[start - 1]):
-                start -= 1
-            truncated_non_system = non_system_messages[start:]
+        if index is not None:
+            truncated_non_system = truncated_non_system[index:]
 
         result = self._ensure_user_message(
             system_messages, truncated_non_system, messages

@@ -154,7 +154,7 @@ class FakePersonas:
     async def resolve_selected_persona(self, **kwargs):
         self.asked = kwargs
         persona = {"name": "pirate", "voice_prompt": "  Speak like a pirate.  "}
-        return "pirate", persona, None, False
+        return "pirate", persona, False
 
 
 def persona_context(monkeypatch) -> FakeContext:
@@ -188,7 +188,6 @@ async def test_voice_persona_comes_from_the_chats_persona(monkeypatch):
     ctx = persona_context(monkeypatch)
     chat = VoiceChat(umo="qq:FriendMessage:42", private=True, sender_id="42")
     assert await chat.voice_persona() == "Speak like a pirate."
-    assert ctx.persona_manager.asked["conversation_persona_id"] == "pirate"
     assert ctx.persona_manager.asked["umo"] == "qq:FriendMessage:42"
     assert ctx.persona_manager.asked["selected_persona_id"] is None
 

@@ -20,10 +20,10 @@ from astrbot.core import content_moderation, logger
 from astrbot.core.agent.hooks import BaseAgentRunHooks
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.computer import disk_notice
+from astrbot.core.astr_agent_runtime.computer import disk_notice
+from astrbot.core.astr_agent_runtime.tools.tool_tasks import TOOL_TASK_TOOL_NAME
 from astrbot.core.permission_rules import EVENT_EXTRA_KEY as POLICY_EXTRA_KEY
 from astrbot.core.permission_rules import PermissionPolicy, tool_mcp_server
-from astrbot.core.tools.tool_tasks import TOOL_TASK_TOOL_NAME
 
 from .constants import CODEX_TOOL_NAMESPACE
 
@@ -242,7 +242,7 @@ class CodexToolBridge:
         agent_hooks: BaseAgentRunHooks,
     ) -> JsonObject:
         """Answer an ``item/tool/call`` request."""
-        from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
+        from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 
         name = params.get("tool", "")
         raw_args = params.get("arguments")
@@ -344,9 +344,9 @@ class CodexToolBridge:
 def _uses_sandbox(tool: FunctionTool) -> bool:
     """Whether the tool works in the chat's sandbox (shell, files, browser...)."""
     module = type(tool).__module__
-    return module.startswith("astrbot.core.tools.computer_tools") or (
-        module == "astrbot.core.tools.message_tools"
-    )
+    return module.startswith(
+        "astrbot.core.astr_agent_runtime.tools.computer_tools"
+    ) or (module == "astrbot.core.astr_agent_runtime.tools.message_tools")
 
 
 def _text_result(text: str, *, success: bool) -> JsonObject:

@@ -18,8 +18,8 @@ from astrbot.core.agent.runners.codex.codex_agent_runner import (
 )
 from astrbot.core.agent.runners.codex.constants import CODEX_RUNNER_TYPE
 from astrbot.core.agent.runners.codex.native import try_steer
-from astrbot.core.astr_agent_hooks import MAIN_AGENT_HOOKS
-from astrbot.core.astr_main_agent import _matches_provider_wake_prefix
+from astrbot.core.agent_input import matches_provider_wake_prefix
+from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
 from astrbot.core.message.components import Image, Record
 from astrbot.core.message.message_event_result import (
     MessageChain,
@@ -28,7 +28,6 @@ from astrbot.core.message.message_event_result import (
 )
 from astrbot.core.permission_rate_limit import check_rate_limit, refund_rate_limit
 from astrbot.core.persona_error_reply import (
-    resolve_event_conversation_persona_id,
     resolve_persona_custom_error_message,
     set_persona_custom_error_message_on_event,
 )
@@ -249,15 +248,9 @@ class ThirdPartyAgentSubStage(Stage):
         self, event: AstrMessageEvent
     ) -> str | None:
         try:
-            conversation_persona_id = await resolve_event_conversation_persona_id(
-                event,
-                self.ctx.plugin_manager.context.conversation_manager,
-            )
             return await resolve_persona_custom_error_message(
                 event=event,
                 persona_manager=self.ctx.plugin_manager.context.persona_manager,
-                provider_settings={"default_personality": "default"},
-                conversation_persona_id=conversation_persona_id,
             )
         except Exception as e:
             logger.debug("Failed to resolve persona custom error message: %s", e)
@@ -280,21 +273,24 @@ class ThirdPartyAgentSubStage(Stage):
                 # history back; the late run goes ahead without it, so the
                 # next request is the one that shows it.
                 drop_group_history(getattr(runner, "req", None))
+            responses = run_third_party_agent(
+                runner,
+                stream_to_general=False,
+                custom_error_message=custom_error_message,
+                event=event,
+            )
             try:
-                async for chain, is_error in run_third_party_agent(
-                    runner,
-                    stream_to_general=False,
-                    custom_error_message=custom_error_message,
-                    event=event,
-                ):
+                async for chain, is_error in responses:
                     aggregator.add_chunk(chain, is_error)
                     if is_error:
                         event.set_extra(THIRD_PARTY_RUNNER_ERROR_EXTRA_KEY, True)
                     yield chain
             finally:
-                # Streaming runner cleanup must happen after consumer
-                # finishes iterating to avoid tearing down active streams.
-                await close_runner_once()
+                # Close the response iterator before settling its owning runner.
+                try:
+                    await responses.aclose()
+                finally:
+                    await close_runner_once()
 
         event.set_result(
             MessageEventResult()
@@ -363,7 +359,7 @@ class ThirdPartyAgentSubStage(Stage):
         plugin_req = event.get_extra("provider_request")
         if not isinstance(plugin_req, ProviderRequest):
             plugin_req = None
-        if plugin_req is None and not _matches_provider_wake_prefix(
+        if plugin_req is None and not matches_provider_wake_prefix(
             event,
             provider_wake_prefix,
         ):
@@ -418,6 +414,8 @@ class ThirdPartyAgentSubStage(Stage):
                     continue
                 req.audio_urls.append(audio_path)
 
+        # Quoted messages are added by prepare_codex_request (fork), not by
+        # upstream's text-only embedded-reply formatting.
         empty_prompt = not req.prompt or (
             event.get_platform_name() == "lark" and not req.prompt.strip()
         )
@@ -587,6 +585,9 @@ class ThirdPartyAgentSubStage(Stage):
             runner_closed = False
             return closed_first
 
+        # A stop request reaches the run through runner.request_stop (registered
+        # above): the Codex turn is interrupted and says so. Upstream's
+        # event.stop_event callback would end the event instead.
         try:
             await runner.reset(
                 request=req,
@@ -600,7 +601,7 @@ class ThirdPartyAgentSubStage(Stage):
                         source="Agent Runner config",
                     ),
                 ),
-                agent_hooks=MAIN_AGENT_HOOKS,
+                agent_hooks=MainAgentHooks(),
                 provider_config=self.runner_config,
                 streaming=runner_streaming,
             )
@@ -645,7 +646,9 @@ class ThirdPartyAgentSubStage(Stage):
                 # never starts, so its group history (and its use) goes back.
                 await release_group_history(event)
                 await refund_rate_limit(event)
-            active_event_registry.unregister_agent_stop_callback(event)
+            active_event_registry.unregister_agent_stop_callback(
+                event, runner.request_stop
+            )
 
         asyncio.create_task(
             Metric.upload(

@@ -1,3 +1,4 @@
+import copy
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -84,6 +85,31 @@ class TestNormalizeMcpInputSchema:
             not in normalized["properties"]["server"]["properties"]["transport"]
         )
 
+    def test_preserves_literal_values_inside_a_property_named_default(self):
+        literal = {"properties": {"mode": {"required": True}}}
+        values = {
+            "const": literal,
+            "enum": [literal],
+            "default": literal,
+            "examples": [literal],
+        }
+        expected = copy.deepcopy(values)
+        schema = {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "type": "object",
+                    "properties": {"payload": {"required": True, **values}},
+                },
+            },
+        }
+
+        normalized = _normalize_mcp_input_schema(schema)
+
+        nested = normalized["properties"]["default"]
+        assert nested["required"] == ["payload"]
+        assert nested["properties"]["payload"] == expected
+
     def test_ignores_non_boolean_required_values_and_non_dict_properties(self):
         schema = {
             "type": "object",
@@ -124,14 +150,25 @@ class TestMCPToolSchemaNormalization:
         assert "required" not in tool.parameters["properties"]["stock_code"]
         assert "required" not in tool.parameters["properties"]["market"]
 
-    def test_mcp_tool_sanitizes_llm_facing_name_but_keeps_original_for_call(self):
+    @pytest.mark.asyncio
+    async def test_mcp_tool_sanitizes_llm_facing_name_but_keeps_original_for_call(self):
         mcp_tool = SimpleNamespace(
             name="t_drive.create_doc",
             description="Create a doc",
             inputSchema={"type": "object", "properties": {}},
         )
 
-        tool = MCPTool(mcp_tool, MagicMock(), "tencent-docs")
+        client = SimpleNamespace(call_tool_with_reconnect=AsyncMock())
+        tool = MCPTool(mcp_tool, client, "tencent-docs")
+
+        # Fork: no automatic mcp__<server>__ namespace (a tool_prefix is
+        # configured per server instead).
+        assert tool.name == "t_drive_create_doc"
+        await tool.call(SimpleNamespace(tool_call_timeout=30), title="Example")
+        assert (
+            client.call_tool_with_reconnect.call_args.kwargs["tool_name"]
+            == "t_drive.create_doc"
+        )
 
         # The name exposed to the LLM must match the OpenAI/Anthropic
         # [a-zA-Z0-9_-] pattern; the original dotted name is preserved for the

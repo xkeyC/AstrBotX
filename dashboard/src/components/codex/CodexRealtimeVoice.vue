@@ -9,15 +9,6 @@
     </div>
 
     <div v-if="voice.backend === 'builtin'" class="voice-grid">
-      <v-select
-        v-model="voice.voice"
-        :items="voiceItems"
-        :label="tm('voice.voice')"
-        :hint="tm('voice.voiceHint')"
-        persistent-hint
-        variant="outlined"
-        density="comfortable"
-      />
       <v-text-field
         v-model="voice.model"
         :label="tm('voice.realtimeModel')"
@@ -137,7 +128,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useModuleI18n } from '@/i18n/composables'
-import { EMOTIONS, REALTIME_VOICES, REASONING_EFFORTS, type RealtimeVoiceForm } from './types'
+import { EMOTIONS, REASONING_EFFORTS, type RealtimeVoiceForm } from './types'
 
 const props = defineProps<{
   modelValue: RealtimeVoiceForm
@@ -149,10 +140,6 @@ const props = defineProps<{
 const voice = computed(() => props.modelValue)
 const { tm } = useModuleI18n('features/codex')
 
-const voiceItems = computed(() => [
-  { title: tm('voice.voiceDefault'), value: '' },
-  ...REALTIME_VOICES.map((v) => ({ title: v, value: v }))
-])
 // The providers, and the chosen one if it was removed meanwhile.
 const textProviderItems = computed(() => {
   const current = voice.value.text_model_provider

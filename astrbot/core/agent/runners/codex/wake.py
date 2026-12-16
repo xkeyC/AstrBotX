@@ -77,9 +77,12 @@ async def run_codex_cron_job(
         event.message_obj.sender.user_id = sender_id
     event.message_obj.group_id = str(payload.get("group_id") or "")
     admin_ids = [str(a) for a in cfg.get("admins_id", [])]
+    # A job created by a turn without admin permissions never runs as admin,
+    # even when its creator is an admin (upstream allow_admin_role).
     event.role = (
         "admin"
-        if payload.get("origin") == "api" or sender_id in admin_ids
+        if payload.get("allow_admin_role") is not False
+        and (payload.get("origin") == "api" or sender_id in admin_ids)
         else "member"
     )
 
@@ -148,7 +151,7 @@ async def run_reply_in_session(
     """
     from astrbot.core.agent.runners.codex.codex_agent_runner import CodexAgentRunner
     from astrbot.core.astr_agent_context import AgentContextWrapper, AstrAgentContext
-    from astrbot.core.astr_agent_hooks import MAIN_AGENT_HOOKS
+    from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
     from astrbot.core.config.agent_runner import normalize_agent_runner
     from astrbot.core.pipeline.process_stage.method.agent_sub_stages.codex_request import (
         prepare_codex_request,
@@ -175,7 +178,7 @@ async def run_reply_in_session(
                 context=AstrAgentContext(context=ctx, event=event),
                 tool_call_timeout=int(runner_cfg.get("tool_call_timeout") or 120),
             ),
-            agent_hooks=MAIN_AGENT_HOOKS,
+            agent_hooks=MainAgentHooks(),
             provider_config=runner_cfg,
             streaming=False,
         )

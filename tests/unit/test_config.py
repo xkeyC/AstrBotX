@@ -5,10 +5,11 @@ import copy
 import json
 import os
 import threading
+from pathlib import Path
 
 import pytest
 
-from astrbot.core.config.astrbot_config import AstrBotConfig, RateLimitStrategy
+from astrbot.core.config.astrbot_config import AstrBotConfig
 from astrbot.core.config.default import (
     DEFAULT_CONFIG,
     DEFAULT_VALUE_MAP,
@@ -48,18 +49,6 @@ def minimal_default_config():
             "default_provider_id": "",
         },
     }
-
-
-class TestRateLimitStrategy:
-    """Tests for RateLimitStrategy enum."""
-
-    def test_stall_value(self):
-        """Test stall enum value."""
-        assert RateLimitStrategy.STALL.value == "stall"
-
-    def test_discard_value(self):
-        """Test discard enum value."""
-        assert RateLimitStrategy.DISCARD.value == "discard"
 
 
 class TestAstrBotConfigLoad:
@@ -254,7 +243,10 @@ class TestAstrBotConfigLoad:
         assert config2.check_exist() is True
         assert os.path.exists(non_existent_path)
 
-    def test_empty_dashboard_password_generates_random_password(self, temp_config_path):
+    @pytest.mark.parametrize("existing_empty_file", [False, True])
+    def test_empty_dashboard_password_generates_random_password(
+        self, temp_config_path, existing_empty_file
+    ):
         """Test that an empty dashboard password is replaced with a random password."""
         default_config = {
             "dashboard": {
@@ -263,11 +255,15 @@ class TestAstrBotConfigLoad:
             },
         }
 
+        if existing_empty_file:
+            Path(temp_config_path).write_text("{}", encoding="utf-8")
+
         config = AstrBotConfig(
             config_path=temp_config_path,
             default_config=default_config,
         )
 
+        assert default_config["dashboard"] == {"username": "astrbot", "password": ""}
         generated_password = getattr(config, "_generated_dashboard_password", None)
         assert isinstance(generated_password, str)
         validate_dashboard_password(generated_password)

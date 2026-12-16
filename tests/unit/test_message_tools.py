@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.message.message_event_result import MessageEventResult
 from astrbot.core.pipeline.respond.stage import RespondStage
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
-from astrbot.core.tools.message_tools import SendMessageToUserTool
 
 
 def _make_context(
@@ -39,6 +39,8 @@ def _make_context(
     return SimpleNamespace(
         context=SimpleNamespace(
             event=event,
+            send_to_user=True,
+            _output_turn=None,
             context=SimpleNamespace(
                 get_config=lambda umo: cfg,
                 send_message=AsyncMock(),
@@ -140,14 +142,25 @@ async def test_send_message_with_partial_session_id_fallback():
 
 
 @pytest.mark.asyncio
-async def test_send_message_defaults_to_current_session():
+@pytest.mark.parametrize("send_to_user", [False, True])
+async def test_send_message_defaults_to_current_session(send_to_user):
     """LLM does not pass session — uses current_session directly."""
     tool = SendMessageToUserTool()
     ctx = _make_context(current_session="feishu:GroupMessage:oc_xxx")
+    ctx.context.send_to_user = send_to_user
+    ctx.context._output_turn = SimpleNamespace(done=False, emit=MagicMock())
     result = await tool.call(
         ctx,
         messages=[{"type": "plain", "text": "hello"}],
     )
+    output = ctx.context._output_turn.emit.call_args.args[0]
+    assert output.target_umo == "feishu:GroupMessage:oc_xxx"
+    assert output.content[0].text == "hello"
+    if not send_to_user:
+        assert "It has not been sent" in result
+        ctx.context.context.send_message.assert_not_awaited()
+        assert ctx.context.event._has_send_oper is False
+        return
     assert "Message sent to session" in result
     call_args = ctx.context.context.send_message.call_args
     target_session = call_args[0][0]
@@ -267,12 +280,10 @@ async def test_send_message_partial_session_falls_back_to_current():
 
 @pytest.mark.asyncio
 async def test_cron_context_current_session_is_target_session():
-    """在 cron 场景中，current_session 就是 cron 任务的目标 session。
+    """Resolve delivery against the cron job's target session.
 
-    cron 是主动唤醒，没有用户消息触发，因此没有"正在聊天的 session"。
-    event.unified_msg_origin 来自 CronMessageEvent.session，
-    而 CronMessageEvent.session 来自 cron job payload.session，
-    即用户在 cron 配置中填写的目标会话。
+    AgentWakeupEvent.session comes from the cron payload's target session,
+    independently of the absence of an incoming user message.
     """
     tool = SendMessageToUserTool()
     # cron 任务的目标 session（用户配置的完整三段式）
@@ -318,7 +329,7 @@ async def test_send_message_missing_image_path_stops_before_send(tmp_path, monke
         raise RuntimeError("sandbox unavailable")
 
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_booter",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
         mock_get_booter,
     )
 
@@ -373,7 +384,7 @@ async def test_non_admin_can_send_workspace_file(tmp_path, monkeypatch):
     workspace_file.parent.mkdir(parents=True)
     workspace_file.write_text("result", encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.tools.computer_tools.util.get_astrbot_workspaces_path",
+        "astrbot.core.astr_agent_runtime.tools.computer_tools.util.get_astrbot_workspaces_path",
         lambda: str(workspace_root),
     )
 
@@ -396,7 +407,7 @@ async def test_non_admin_can_send_temp_file(tmp_path, monkeypatch):
     output_path = temp_root / "output.txt"
     output_path.write_text("output", encoding="utf-8")
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_astrbot_temp_path",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
 
@@ -419,7 +430,7 @@ async def test_send_message_downloads_windows_sandbox_file_with_original_name(
     temp_root = tmp_path / "temp"
     temp_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_astrbot_temp_path",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
 
@@ -443,7 +454,7 @@ async def test_send_message_downloads_windows_sandbox_file_with_original_name(
         return booter
 
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_booter",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
         mock_get_booter,
     )
 
@@ -467,7 +478,7 @@ async def test_send_message_downloads_trailing_slash_sandbox_file_with_basename(
     temp_root = tmp_path / "temp"
     temp_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_astrbot_temp_path",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
 
@@ -489,7 +500,7 @@ async def test_send_message_downloads_trailing_slash_sandbox_file_with_basename(
         return booter
 
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_booter",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
         mock_get_booter,
     )
 
@@ -513,7 +524,7 @@ async def test_sent_sandbox_files_leave_no_copy_on_the_host(tmp_path, monkeypatc
     temp_root = tmp_path / "temp"
     temp_root.mkdir()
     monkeypatch.setattr(
-        "astrbot.core.tools.message_tools.get_astrbot_temp_path",
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_astrbot_temp_path",
         lambda: str(temp_root),
     )
 
@@ -532,7 +543,10 @@ async def test_sent_sandbox_files_leave_no_copy_on_the_host(tmp_path, monkeypatc
     async def mock_get_booter(*args, **kwargs):
         return booter
 
-    monkeypatch.setattr("astrbot.core.tools.message_tools.get_booter", mock_get_booter)
+    monkeypatch.setattr(
+        "astrbot.core.astr_agent_runtime.tools.message_tools.get_booter",
+        mock_get_booter,
+    )
     seen: list[bool] = []
 
     async def _send(_session, chain):

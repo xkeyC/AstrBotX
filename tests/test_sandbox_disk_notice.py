@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from astrbot.core.computer import disk_notice
-from astrbot.core.computer.disk_notice import (
+from astrbot.core.astr_agent_runtime.computer import disk_notice
+from astrbot.core.astr_agent_runtime.computer.disk_notice import (
     CHECK_INTERVAL_SECONDS,
     WARNING_REPEAT_SECONDS,
     _NoticeState,
@@ -135,7 +135,7 @@ async def test_check_after_tool_delivers_a_separate_message():
     deliver = AsyncMock(return_value=True)
     with (
         patch.dict(
-            "astrbot.core.computer.computer_client.session_booter",
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
             {"qq:GroupMessage:1": booter},
             clear=True,
         ),
@@ -157,7 +157,9 @@ async def test_check_after_tool_never_boots_a_sandbox():
     deliver = AsyncMock()
     with (
         patch.dict(
-            "astrbot.core.computer.computer_client.session_booter", {}, clear=True
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
+            {},
+            clear=True,
         ),
         patch("astrbot.core.agent.runners.codex.wake.deliver_chat_event", deliver),
     ):
@@ -168,7 +170,9 @@ async def test_check_after_tool_never_boots_a_sandbox():
 
 @pytest.mark.asyncio
 async def test_booter_reads_disk_usage_through_old_sdk_http_client():
-    from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+    from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        ShipyardNeoBooter,
+    )
 
     booter = ShipyardNeoBooter(endpoint_url="http://bay", access_token="t")
     http = SimpleNamespace(get=AsyncMock(return_value=WARNING))
@@ -193,7 +197,7 @@ RECLAIMED = {
 def _patched(booter, deliver):
     return (
         patch.dict(
-            "astrbot.core.computer.computer_client.session_booter",
+            "astrbot.core.astr_agent_runtime.computer.computer_client.session_booter",
             {"qq:GroupMessage:1": booter},
             clear=True,
         ),
@@ -237,17 +241,22 @@ async def test_undelivered_notice_is_offered_again():
 
 
 def test_workspace_paths_become_relative_for_bay():
-    from astrbot.core.computer.booters.shipyard_neo import _workspace_path
+    from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        _normalize_neo_path,
+    )
 
-    assert _workspace_path("/workspace/shots/page.png") == "shots/page.png"
-    assert _workspace_path("/workspace") == "."
-    assert _workspace_path("shots/page.png") == "shots/page.png"
-    assert _workspace_path("/etc/passwd") == "/etc/passwd"  # Bay rejects it
+    assert _normalize_neo_path("/workspace/shots/page.png") == "shots/page.png"
+    assert _normalize_neo_path("/workspace") == "."
+    assert _normalize_neo_path("/workspace/") == "."
+    assert _normalize_neo_path("shots/page.png") == "shots/page.png"
+    assert _normalize_neo_path("/etc/passwd") == "/etc/passwd"  # Bay rejects it
 
 
 @pytest.mark.asyncio
 async def test_download_of_absolute_workspace_path(tmp_path):
-    from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+    from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        ShipyardNeoBooter,
+    )
 
     booter = ShipyardNeoBooter(endpoint_url="http://bay", access_token="t")
     fs = SimpleNamespace(download=AsyncMock(return_value=b"png"))
@@ -258,7 +267,9 @@ async def test_download_of_absolute_workspace_path(tmp_path):
 
 @pytest.mark.asyncio
 async def test_deleting_the_workspace_root_is_refused():
-    from astrbot.core.computer.booters.shipyard_neo import NeoFileSystemComponent
+    from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        NeoFileSystemComponent,
+    )
 
     fs = SimpleNamespace(delete=AsyncMock())
     component = NeoFileSystemComponent(SimpleNamespace(filesystem=fs), shell=None)
@@ -329,7 +340,9 @@ def test_an_older_recycle_mark_is_not_news():
 async def test_env_works_with_a_compound_background_command():
     import subprocess
 
-    from astrbot.core.computer.booters.shipyard_neo import NeoShellComponent
+    from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+        NeoShellComponent,
+    )
 
     shell = SimpleNamespace(
         exec=AsyncMock(return_value={"output": "", "success": True})

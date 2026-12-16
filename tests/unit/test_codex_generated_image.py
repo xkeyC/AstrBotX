@@ -135,7 +135,7 @@ async def test_sandbox_runtime_uploads_into_the_sandbox_workspace(monkeypatch, i
     async def _get_booter(ctx, umo):
         return _Booter()
 
-    import astrbot.core.computer.computer_client as client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as client
 
     monkeypatch.setattr(client, "get_booter", _get_booter)
 
@@ -157,7 +157,7 @@ async def test_an_upload_the_sandbox_reports_as_failed_is_a_failure(monkeypatch,
     async def _get_booter(ctx, umo):
         return _Booter()
 
-    import astrbot.core.computer.computer_client as client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as client
 
     monkeypatch.setattr(client, "get_booter", _get_booter)
 
@@ -171,7 +171,7 @@ async def test_a_leftover_shipyard_key_does_not_override_the_runtime(
 ):
     """运行环境是唯一开关：残留的 shipyard_mode 不再把图片送进沙箱。"""
     workspace = tmp_path / "workspace"
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: workspace)
     runner = _runner("none")
@@ -185,7 +185,7 @@ async def test_without_a_sandbox_the_image_lands_in_the_host_workspace(
     monkeypatch, image, tmp_path
 ):
     workspace = tmp_path / "workspace"
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: workspace)
 
@@ -201,7 +201,7 @@ async def test_without_a_sandbox_the_image_lands_in_the_host_workspace(
 
 @pytest.mark.asyncio
 async def test_the_image_is_sent_to_the_chat_and_copied(monkeypatch, image, tmp_path):
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     runner = _runner("none")
@@ -221,7 +221,7 @@ async def test_the_image_is_sent_to_the_chat_and_copied(monkeypatch, image, tmp_
 
 @pytest.mark.asyncio
 async def test_a_failed_send_still_places_the_copy(monkeypatch, image, tmp_path):
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     runner = _runner("none", send=RuntimeError("napcat offline"))
@@ -238,7 +238,7 @@ async def test_a_failed_send_still_places_the_copy(monkeypatch, image, tmp_path)
 async def test_a_chat_without_a_platform_counts_as_not_sent(
     monkeypatch, image, tmp_path
 ):
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     runner = _runner("none", send=False)
@@ -256,7 +256,7 @@ async def test_a_failed_copy_still_sends_and_produces_a_note(monkeypatch, image)
     async def _get_booter(ctx, umo):
         raise RuntimeError("sandbox unreachable")
 
-    import astrbot.core.computer.computer_client as client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as client
 
     monkeypatch.setattr(client, "get_booter", _get_booter)
     runner = _runner("sandbox")
@@ -283,7 +283,7 @@ async def test_a_slow_sandbox_answers_now_and_steers_the_path_in_later(
     async def _get_booter(ctx, umo):
         return _Booter()
 
-    import astrbot.core.computer.computer_client as client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as client
 
     monkeypatch.setattr(client, "get_booter", _get_booter)
     monkeypatch.setattr(runner_mod, "PLACE_WAIT_SECONDS", 0.01)
@@ -397,7 +397,7 @@ async def test_the_runner_handler_places_the_image_and_marks_it_handled(
     monkeypatch, image, tmp_path
 ):
     """经回调处理过的图，事件流那条兜底路径不会再处理第二次。"""
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     runner = _runner("none")
@@ -414,7 +414,7 @@ async def test_the_runner_handler_places_the_image_and_marks_it_handled(
 @pytest.mark.asyncio
 async def test_the_hook_does_not_steer_a_running_exec(monkeypatch, image, tmp_path):
     """插入回合算用户输入，Codex 会让还在跑的 exec 提前返回，模型就看不到图了。"""
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     engine = _Engine("steered")
@@ -433,8 +433,7 @@ async def test_the_hook_does_not_steer_a_running_exec(monkeypatch, image, tmp_pa
 
 def _late_runner(monkeypatch, tmp_path):
     """A finished turn's runner whose report only records what it would say."""
-    import astrbot.core.tools.computer_tools.util as util
-
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
     from astrbot.core.agent.runners.codex import wake
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
@@ -518,7 +517,7 @@ async def test_an_image_being_delivered_as_its_turn_ends_is_not_a_failure(
     monkeypatch, image, tmp_path
 ):
     """回调还在发图时回合结束：不能留下记录，否则随后的完成事件会被当成失败。"""
-    import astrbot.core.tools.computer_tools.util as util
+    import astrbot.core.astr_agent_runtime.tools.computer_tools.util as util
 
     monkeypatch.setattr(util, "workspace_root", lambda umo: tmp_path / "ws")
     runner = _runner("none")

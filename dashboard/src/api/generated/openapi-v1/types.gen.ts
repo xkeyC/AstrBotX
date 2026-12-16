@@ -59,15 +59,19 @@ export type BotConfigRequest = {
 };
 
 export type BotRegistrationRequest = {
-    action: 'start' | 'poll';
+    action: 'start' | 'poll' | 'verify';
     platform_config?: DynamicConfig;
     registration_code?: string;
     device_code?: string;
+    /**
+     * Digits shown by WeChat for the current QR challenge.
+     */
+    verify_code?: string;
     qrcode?: string;
     [key: string]: unknown | string | DynamicConfig;
 };
 
-export type action = 'start' | 'poll';
+export type action = 'start' | 'poll' | 'verify';
 
 export type ChatChunkUploadRequest = {
     upload_id: string;
@@ -167,9 +171,9 @@ export type ChatRequest = {
      */
     _skip_user_history?: boolean;
     /**
-     * Internal WebUI checkpoint override.
+     * Internal WebUI turn ID override.
      */
-    _llm_checkpoint_id?: string;
+    _turn_id?: string;
     /**
      * Internal WebUI platform history override.
      */
@@ -326,9 +330,41 @@ export type GhproxyTestRequest = {
     proxy_url: string;
 };
 
+export type HTTPValidationError = {
+    detail?: Array<ValidationError>;
+};
+
 export type ImMessageRequest = {
     umo: string;
     message: (string | Array<MessagePart>);
+};
+
+export type InstalledPlugin = {
+    name: (string) | null;
+    root_dir_name: (string) | null;
+    activated: boolean;
+    /**
+     * Whether the installed plugin failed to load. Disabled plugins can still have failed set to false.
+     */
+    failed: boolean;
+    /**
+     * The load error for a failed plugin.
+     */
+    error?: string;
+    /**
+     * The plugin's standalone views.
+     */
+    views?: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        /**
+         * Signed WebUI image URL for this view. Clients can use it directly as an image source.
+         */
+        icon_url?: string;
+        [key: string]: unknown | string;
+    }>;
+    [key: string]: unknown | string | boolean;
 };
 
 export type JsonSchema = {
@@ -518,8 +554,8 @@ export type PersonaRequest = {
     system_prompt: string;
     begin_dialogs?: Array<(string)>;
     folder_id?: string;
-    tools?: Array<(string)>;
-    skills?: Array<(string)>;
+    tools?: Array<(string | SourceSelectionGroup)> | null;
+    skills?: Array<(string | SourceSelectionGroup)> | null;
     custom_error_message?: string;
     voice_prompt?: string;
     [key: string]: unknown | string;
@@ -556,6 +592,10 @@ export type PluginRepositoryInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -589,6 +629,10 @@ export type PluginUrlInstallRequest = {
      */
     download_url?: string;
     proxy?: string;
+    /**
+     * Accepted for compatibility. Installation always checks AstrBot version requirements.
+     * @deprecated
+     */
     ignore_version_check?: boolean;
     install_method?: string;
     registry_url?: (string) | null;
@@ -644,6 +688,11 @@ export type SessionGroupRequest = {
 };
 
 export type SessionRuleRequest = {
+    /**
+     * Explicit base profile; null follows routing; omitted preserves selection.
+     */
+    profile_id?: (string) | null;
+    user_alias?: string;
     umo: string;
     rule_key: string;
     rule_value?: DynamicConfig;
@@ -660,11 +709,51 @@ export type SkillPatchRequest = {
     enabled?: boolean;
     display_name?: string;
     description?: string;
+    resource_key?: string;
 };
 
 export type SkillUploadRequest = {
     file: (Blob | File);
     overwrite?: boolean;
+};
+
+export type SourceSelectionGroup = {
+    kind: 'tool' | 'skill';
+    source: 'plugin' | 'mcp' | 'local' | 'astrbot';
+    source_id?: (string) | null;
+    items: Array<(string)> | null;
+};
+
+export type kind = 'tool' | 'skill';
+
+export type source = 'plugin' | 'mcp' | 'local' | 'astrbot';
+
+export type StatsDailyUsage = {
+    tokens: number;
+    messages: number;
+    active_sessions: number;
+};
+
+export type StatsResourceUsage = {
+    /**
+     * Used bytes.
+     */
+    used: number;
+    /**
+     * Total bytes.
+     */
+    total: number;
+    percent: number;
+};
+
+export type StatsSystemResources = {
+    uptime_seconds: number;
+    cpu_percent: number;
+    memory: StatsResourceUsage;
+    /**
+     * Usage of the filesystem containing the AstrBot data directory, or null if unavailable.
+     */
+    disk: ((StatsResourceUsage) | null);
 };
 
 export type StorageCleanupRequest = {
@@ -692,6 +781,7 @@ export type T2iTemplateRequest = {
 
 export type ToolPermissionPatch = {
     permission: 'admin' | 'member';
+    resource_key?: string;
 };
 
 export type permission = 'admin' | 'member';
@@ -712,6 +802,9 @@ export type UmoListRequest = {
     umos?: Array<(string)>;
     scope?: 'all' | 'group' | 'private' | 'custom_group';
     group_id?: string;
+    /**
+     * For rule deletion, config_binding clears both profile selection and overrides; config_overrides or omission clears only overrides.
+     */
     rule_key?: string;
 };
 
@@ -729,6 +822,26 @@ export type UpdateRequest = {
     proxy?: string;
     reboot?: boolean;
     progress_id?: string;
+};
+
+export type ValidationError = {
+    loc: Array<(string | number)>;
+    msg: string;
+    type: string;
+    input?: unknown;
+    ctx?: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * Untrusted input submitted by a view through the authenticated host.
+ */
+export type ViewActionRequest = {
+    action_id: string;
+    interaction_id: string;
+    expected_revision: number;
+    data?: unknown;
 };
 
 export type LoginData = {
@@ -1383,6 +1496,27 @@ export type SendChatMessageResponse = (SuccessEnvelope);
 
 export type SendChatMessageError = unknown;
 
+export type TranscribeChatAudioData = {
+    body: {
+        file: (Blob | File);
+        /**
+         * STT provider ID; defaults to the first available provider.
+         */
+        provider_id?: string;
+    };
+};
+
+export type TranscribeChatAudioResponse = ({
+    status: 'ok' | 'error';
+    message?: string;
+    data?: {
+        text: string;
+        provider_id: string;
+    };
+});
+
+export type TranscribeChatAudioError = unknown;
+
 export type OpenChatWebSocketData = {
     query?: {
         api_key?: string;
@@ -1814,7 +1948,11 @@ export type ListPluginsData = {
     };
 };
 
-export type ListPluginsResponse = (SuccessEnvelope);
+export type ListPluginsResponse = ({
+    status: "ok";
+    message?: (string) | null;
+    data: Array<InstalledPlugin>;
+});
 
 export type ListPluginsError = unknown;
 
@@ -2478,7 +2616,11 @@ export type ListCommandConflictsError = unknown;
 export type ListToolsData = {
     query?: {
         enabled?: boolean;
-        origin?: 'builtin' | 'plugin' | 'mcp';
+        /**
+         * Include saved permissions and disabled-tool entries for unregistered tool names.
+         */
+        include_saved?: boolean;
+        origin?: 'plugin' | 'mcp';
     };
 };
 
@@ -2486,8 +2628,22 @@ export type ListToolsResponse = (SuccessEnvelope);
 
 export type ListToolsError = unknown;
 
+export type DeleteSavedToolSettingsData = {
+    query: {
+        resource_key?: string;
+        tool_name: string;
+    };
+};
+
+export type DeleteSavedToolSettingsResponse = (SuccessEnvelope);
+
+export type DeleteSavedToolSettingsError = unknown;
+
 export type SetToolEnabledData = {
-    body: EnabledPatch;
+    body: {
+        enabled: boolean;
+        resource_key?: string;
+    };
     path: {
         tool_id: string;
     };
@@ -2657,6 +2813,7 @@ export type UpdateSkillByNameData = {
         skill_name: string;
         enabled?: boolean;
         active?: boolean;
+        resource_key?: string;
         [key: string]: unknown | string | boolean;
     };
 };
@@ -2688,6 +2845,10 @@ export type DownloadSkillByNameError = unknown;
 export type ListSkillFilesByNameData = {
     query: {
         path?: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2699,6 +2860,10 @@ export type ListSkillFilesByNameError = unknown;
 export type GetSkillFileByNameData = {
     query: {
         path: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
         skill_name: string;
     };
 };
@@ -2712,6 +2877,10 @@ export type UpdateSkillFileByNameData = {
         skill_name: string;
         path: string;
         content: string;
+        /**
+         * Skill resource key identifying the source when names overlap.
+         */
+        resource_key?: string;
     };
 };
 
@@ -3195,20 +3364,6 @@ export type ReorderPersonaItemsResponse = (SuccessEnvelope);
 
 export type ReorderPersonaItemsError = unknown;
 
-export type ListSessionsData = {
-    query?: {
-        message_type?: 'all' | 'group' | 'private';
-        page?: number;
-        page_size?: number;
-        platform?: string;
-        search?: string;
-    };
-};
-
-export type ListSessionsResponse = (SuccessEnvelope);
-
-export type ListSessionsError = unknown;
-
 export type ListActiveUmosData = {
     query?: {
         /**
@@ -3238,6 +3393,20 @@ export type ListSessionSendersResponse = (SuccessEnvelope);
 
 export type ListSessionSendersError = unknown;
 
+export type GetSessionOverridesData = {
+    query: {
+        /**
+         * Preview a base profile without saving; empty string follows routing.
+         */
+        profile_id?: string;
+        umo: string;
+    };
+};
+
+export type GetSessionOverridesResponse = (SuccessEnvelope);
+
+export type GetSessionOverridesError = unknown;
+
 export type ListSessionRulesData = {
     query?: {
         page?: number;
@@ -3265,22 +3434,6 @@ export type DeleteSessionRulesData = {
 export type DeleteSessionRulesResponse = (SuccessEnvelope);
 
 export type DeleteSessionRulesError = unknown;
-
-export type BatchUpdateSessionProviderData = {
-    body: BatchSessionProviderRequest;
-};
-
-export type BatchUpdateSessionProviderResponse = (SuccessEnvelope);
-
-export type BatchUpdateSessionProviderError = unknown;
-
-export type BatchUpdateSessionServiceData = {
-    body: BatchSessionServiceRequest;
-};
-
-export type BatchUpdateSessionServiceResponse = (SuccessEnvelope);
-
-export type BatchUpdateSessionServiceError = unknown;
 
 export type ListSessionGroupsResponse = (SuccessEnvelope);
 
@@ -3329,6 +3482,10 @@ export type ListConversationsData = {
          * Paginate by UMO and return all conversation summaries for each selected session.
          */
         group_by_session?: boolean;
+        /**
+         * Combine matching WebChat conversations into one group when group_by_session is enabled.
+         */
+        group_webchat?: boolean;
         /**
          * Include full message history in each conversation.
          */
@@ -3440,12 +3597,25 @@ export type ExportConversationsError = unknown;
 export type GetStatsData = {
     query?: {
         offset_sec?: number;
+        /**
+         * Comma-separated categories. messages returns message_count, message_time_series and platform; daily_usage returns daily_usage; process returns cpu_percent, memory, running, start_time and thread_count; system returns system; instances returns platform_count, plugin_count and plugins. Whitespace and duplicate categories are accepted. Omit for all categories. Empty or unknown categories return HTTP 400.
+         */
+        sections?: string;
     };
 };
 
-export type GetStatsResponse = (SuccessEnvelope);
+export type GetStatsResponse = ((SuccessEnvelope & {
+    data?: {
+        daily_usage?: {
+            today: StatsDailyUsage;
+            yesterday: StatsDailyUsage;
+        };
+        system?: StatsSystemResources;
+        [key: string]: unknown | StatsSystemResources;
+    };
+}));
 
-export type GetStatsError = unknown;
+export type GetStatsError = (unknown);
 
 export type GetProviderTokenStatsData = {
     query?: {
@@ -3916,3 +4086,50 @@ export type ReceivePlatformWebhookData = {
 export type ReceivePlatformWebhookResponse = (unknown);
 
 export type ReceivePlatformWebhookError = unknown;
+
+export type ListWorkbenchViewsResponse = (SuccessEnvelope);
+
+export type ListWorkbenchViewsError = unknown;
+
+export type GetWorkbenchViewData = {
+    path: {
+        plugin_name: string;
+        view_name: string;
+    };
+};
+
+export type GetWorkbenchViewResponse = (SuccessEnvelope);
+
+export type GetWorkbenchViewError = (unknown);
+
+export type GetChatViewApiV1ChatViewsViewIdGetData = {
+    path: {
+        view_id: string;
+    };
+};
+
+export type GetChatViewApiV1ChatViewsViewIdGetResponse = (unknown);
+
+export type GetChatViewApiV1ChatViewsViewIdGetError = (HTTPValidationError);
+
+export type RunChatViewActionApiV1ChatViewsViewIdActionsPostData = {
+    body: ViewActionRequest;
+    path: {
+        view_id: string;
+    };
+};
+
+export type RunChatViewActionApiV1ChatViewsViewIdActionsPostResponse = (unknown);
+
+export type RunChatViewActionApiV1ChatViewsViewIdActionsPostError = (HTTPValidationError);
+
+export type GetChatViewActionApiV1ChatViewsViewIdActionsInteractionIdGetData = {
+    path: {
+        interaction_id: string;
+        view_id: string;
+    };
+};
+
+export type GetChatViewActionApiV1ChatViewsViewIdActionsInteractionIdGetResponse = (unknown);
+
+export type GetChatViewActionApiV1ChatViewsViewIdActionsInteractionIdGetError = (HTTPValidationError);

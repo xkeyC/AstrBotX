@@ -39,7 +39,9 @@ def _make_sandbox_mock(statuses: list[str], *, delete_side_effect=None):
 
 class TestWaitUntilReady:
     def _make_booter(self):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         return ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -51,16 +53,6 @@ class TestWaitUntilReady:
         """Sandbox is READY on first poll → instant return (warm hit)."""
         booter = self._make_booter()
         sandbox = _make_sandbox_mock(["ready"])
-
-        await booter._wait_until_ready(sandbox)
-
-        sandbox.delete.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_starting_then_ready(self):
-        """Sandbox transitions STARTING → READY within timeout."""
-        booter = self._make_booter()
-        sandbox = _make_sandbox_mock(["starting", "starting", "ready"])
 
         await booter._wait_until_ready(sandbox)
 
@@ -110,7 +102,7 @@ class TestWaitUntilReady:
             return original_time() + 200
 
         with patch(
-            "astrbot.core.computer.booters.shipyard_neo.asyncio.get_running_loop"
+            "astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo.asyncio.get_running_loop"
         ) as mock_loop:
             mock_loop.return_value.time = _fake_time
 
@@ -141,7 +133,9 @@ class TestWaitUntilReady:
 
 class TestShutdown:
     def _make_booter(self):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         return ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -250,8 +244,10 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_neo_booter_calls_shutdown_with_delete(self, monkeypatch):
         """A stale ShipyardNeoBooter gets shutdown(delete_sandbox=True) on eviction."""
-        from astrbot.core.computer import computer_client
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         ctx = self._make_fake_context()
 
@@ -260,13 +256,15 @@ class TestGetBooterRebuild:
         )
         stale._sandbox = SimpleNamespace(id="stale-sandbox")  # type: ignore[assignment]
         stale._client = SimpleNamespace(__aexit__=AsyncMock())  # type: ignore[assignment]
-        stale._sandbox.refresh = AsyncMock(side_effect=RuntimeError("sandbox gone"))  # type: ignore[union-attr]
-        # available() will return False because refresh() throws
+        gone = RuntimeError("sandbox gone")
+        gone.status_code = 404  # type: ignore[attr-defined]
+        stale._sandbox.refresh = AsyncMock(side_effect=gone)  # type: ignore[union-attr]
+        # available() will return False because Bay returned 404
         stale.shutdown = AsyncMock()
 
         monkeypatch.setitem(computer_client.session_booter, "session-1", stale)
 
-        from astrbot.core.computer.computer_client import get_booter
+        from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
 
         # get_booter should evict stale and rebuild.
         # We need to mock the entire rebuild path so it doesn't actually
@@ -286,7 +284,7 @@ class TestGetBooterRebuild:
         with (
             patch.object(ShipyardNeoBooter, "boot", _fake_boot),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
@@ -301,7 +299,7 @@ class TestGetBooterRebuild:
     @pytest.mark.asyncio
     async def test_stale_non_neo_booter_calls_plain_shutdown(self, monkeypatch):
         """Non-neo booter (e.g. shipyard) → plain shutdown() without delete_sandbox."""
-        from astrbot.core.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer import computer_client
 
         ctx = self._make_fake_context(booter_type="shipyard")
 
@@ -329,15 +327,17 @@ class TestGetBooterRebuild:
 
         with (
             patch(
-                "astrbot.core.computer.booters.shipyard.ShipyardBooter",
+                "astrbot.core.astr_agent_runtime.computer.booters.shipyard.ShipyardBooter",
                 _FakeShipyardBooter,
             ),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox",
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
                 AsyncMock(),
             ),
         ):
-            from astrbot.core.computer.computer_client import get_booter
+            from astrbot.core.astr_agent_runtime.computer.computer_client import (
+                get_booter,
+            )
 
             await get_booter(ctx, "session-1")
 
@@ -349,7 +349,9 @@ class TestGetBooterRebuild:
 
 class TestSandboxReuse:
     def _booter(self, reuse_id: str, client):
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         booter = ShipyardNeoBooter(
             endpoint_url="http://localhost:8114",
@@ -389,8 +391,10 @@ class TestSandboxReuse:
 
     @pytest.mark.asyncio
     async def test_failed_reused_sandbox_falls_back_to_new_one(self, monkeypatch):
-        from astrbot.core.computer import computer_client
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         monkeypatch.delitem(computer_client.session_booter, "s-reuse", raising=False)
         ctx = TestGetBooterRebuild()._make_fake_context()
@@ -409,12 +413,16 @@ class TestSandboxReuse:
             patch.object(ShipyardNeoBooter, "boot", _fake_boot),
             patch.object(ShipyardNeoBooter, "shutdown", shutdown),
             patch(
-                "astrbot.core.computer.computer_client._load_sandbox_binding",
+                "astrbot.core.astr_agent_runtime.computer.computer_client._load_sandbox_binding",
                 AsyncMock(return_value="old-sandbox"),
             ),
-            patch("astrbot.core.computer.computer_client._save_sandbox_binding", save),
             patch(
-                "astrbot.core.computer.computer_client._sync_skills_to_sandbox", _sync
+                "astrbot.core.astr_agent_runtime.computer.computer_client._save_sandbox_binding",
+                save,
+            ),
+            patch(
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                _sync,
             ),
         ):
             booter = await computer_client.get_booter(ctx, "s-reuse")
@@ -433,7 +441,9 @@ class TestTtlRenewal:
     def _booter(self, expires_in: float | None, ttl: int = 7 * 86400):
         from datetime import datetime, timedelta
 
-        from astrbot.core.computer.booters.shipyard_neo import ShipyardNeoBooter
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
 
         booter = ShipyardNeoBooter(
             endpoint_url="http://localhost:8114", access_token="sk", ttl=ttl

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from astrbot.core.tools.computer_tools import codex_exec
-from astrbot.core.tools.computer_tools.codex_exec import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools import codex_exec
+from astrbot.core.astr_agent_runtime.tools.computer_tools.codex_exec import (
     ExecCommandTool,
     SandboxSessions,
     WriteStdinTool,
@@ -289,7 +289,9 @@ def test_sandbox_start_script_guards_the_pane(monkeypatch):
 
 
 def test_pty_control_sequences_are_stripped_for_the_model():
-    from astrbot.core.tools.computer_tools.codex_exec import clean_terminal_output
+    from astrbot.core.astr_agent_runtime.tools.computer_tools.codex_exec import (
+        clean_terminal_output,
+    )
 
     # Colour, a cursor move, a window title and CRLF line endings.
     raw = (

@@ -1,6 +1,8 @@
 """Tests for Shipyard Neo Bay container manager."""
 
-from astrbot.core.computer.booters.bay_manager import BayContainerManager
+from astrbot.core.astr_agent_runtime.computer.booters.bay_manager import (
+    BayContainerManager,
+)
 
 PROXY_ENV_KEYS = (
     "HTTP_PROXY",

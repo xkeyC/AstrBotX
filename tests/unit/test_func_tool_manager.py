@@ -1,14 +1,15 @@
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from astrbot.core import sp
+from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import ExecuteShellTool
+from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 from astrbot.core.provider import func_tool_manager as ftm
 from astrbot.core.provider.func_tool_manager import FunctionToolManager
-from astrbot.core.tools.computer_tools.shell import ExecuteShellTool
-from astrbot.core.tools.message_tools import SendMessageToUserTool
 
 
 def test_get_builtin_tool_by_class_returns_cached_instance():
@@ -46,7 +47,7 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
         return None
 
     manager.add_func("custom_tool", [], "Custom tool", handler)
-    get_async = AsyncMock(return_value=[])
+    get_async = AsyncMock(return_value={"permission": "admin"})
     put_async = AsyncMock()
     monkeypatch.setattr(ftm.sp, "get_async", get_async)
     monkeypatch.setattr(ftm.sp, "put_async", put_async)
@@ -54,28 +55,27 @@ async def test_async_tool_toggle_waits_for_preference_persistence(monkeypatch):
     assert await manager.deactivate_llm_tool_async("custom_tool") is True
     assert manager.get_func("custom_tool").active is False
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        ["custom_tool"],
+        "astrbot/tools/custom_tool",
+        {"enabled": False, "permission": "admin"},
     )
 
-    get_async.return_value = ["custom_tool"]
+    get_async.return_value = {"enabled": False, "permission": "admin"}
     put_async.reset_mock()
 
     assert await manager.activate_llm_tool_async("custom_tool", {}) is True
     assert manager.get_func("custom_tool").active is True
     put_async.assert_awaited_once_with(
+        "global_resource_settings",
         "global",
-        "global",
-        "inactivated_llm_tools",
-        [],
+        "astrbot/tools/custom_tool",
+        {"enabled": True, "permission": "admin"},
     )
 
 
-def test_computer_tools_are_registered_as_builtin_tools():
+def test_sandbox_execute_shell_schema_supports_background():
     manager = FunctionToolManager()
-
     tool = manager.get_builtin_tool(ExecuteShellTool)
 
     assert tool.name == "astrbot_execute_shell"
@@ -86,7 +86,9 @@ def test_computer_tools_are_registered_as_builtin_tools():
 
 @pytest.mark.asyncio
 async def test_execute_shell_defaults_to_foreground(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -130,7 +132,9 @@ async def test_execute_shell_defaults_to_foreground(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -176,7 +180,9 @@ async def test_execute_shell_uses_fresh_default_env_per_call(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -222,7 +228,9 @@ async def test_execute_shell_copies_user_env_before_execution(monkeypatch):
 async def test_execute_shell_avoids_double_background_for_detached_commands(
     monkeypatch,
 ):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -267,7 +275,9 @@ async def test_execute_shell_avoids_double_background_for_detached_commands(
 
 @pytest.mark.asyncio
 async def test_execute_shell_redirects_background_output_to_sandbox_log(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -316,7 +326,9 @@ async def test_execute_shell_redirects_background_output_to_sandbox_log(monkeypa
 
 @pytest.mark.asyncio
 async def test_execute_shell_recognizes_commented_background_command(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     calls = []
 
@@ -372,14 +384,18 @@ async def test_execute_shell_recognizes_commented_background_command(monkeypatch
     ],
 )
 def test_is_self_detached_command_handles_quotes_and_comments(command, expected):
-    from astrbot.core.tools.computer_tools.shell import _is_self_detached_command
+    from astrbot.core.astr_agent_runtime.tools.computer_tools.shell import (
+        _is_self_detached_command,
+    )
 
     assert _is_self_detached_command(command) is expected
 
 
 @pytest.mark.asyncio
 async def test_execute_shell_reports_blank_exception_type(monkeypatch):
-    from astrbot.core.tools.computer_tools import shell as shell_tools
+    from astrbot.core.astr_agent_runtime.tools.computer_tools import (
+        shell as shell_tools,
+    )
 
     class BlankError(Exception):
         def __str__(self):
@@ -600,6 +616,32 @@ async def test_mcp_shutdown_cleanup_runs_in_lifecycle_task(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_mcp_namespace_collision_and_inactive_state(monkeypatch):
+    manager = FunctionToolManager()
+
+    async def fake_list_tools(self):
+        self.tools = [SimpleNamespace(name="search", description="", inputSchema={})]
+
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", AsyncMock())
+    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "cleanup", AsyncMock())
+    server = "知识库"
+    namespace = ftm.MCPTool.server_namespace(server)
+    # Fork: MCP tools keep their own names (plus a configured tool_prefix).
+    monkeypatch.setattr(ftm, "legacy_setting", AsyncMock(return_value=["search"]))
+    monkeypatch.setattr(ftm, "global_settings", AsyncMock(return_value={}))
+    config = {"command": "python"}
+    await manager.enable_mcp_server(server, config, timeout=5)
+    try:
+        tool = manager.get_func("search")
+        assert tool is not None and not tool.active
+        with pytest.raises(ftm.MCPInitError, match="share tool namespace"):
+            await manager.enable_mcp_server(namespace, config, timeout=5)
+    finally:
+        await manager.disable_mcp_server(server, timeout=5)
+
+
+@pytest.mark.asyncio
 async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
     """A cancellation arriving mid-cleanup must not abort the cleanup."""
     manager = FunctionToolManager()
@@ -625,6 +667,50 @@ async def test_mcp_shutdown_cleanup_survives_late_cancellation(monkeypatch):
 
     assert len(cleanup_calls) == 2
     assert "dummy" not in manager.mcp_client_dict
+
+
+@pytest.mark.asyncio
+async def test_mcp_registration_error_surfaces_instead_of_timeout(monkeypatch):
+    """A tool that cannot be registered must fail fast with the real error.
+
+    Registration happens after the handshake succeeded, so an exception raised
+    there used to kill the lifecycle task silently and resurface as an
+    initialization timeout long after the connection was actually usable.
+    """
+    manager = FunctionToolManager()
+    cleanup_calls = []
+    previous_tool = ftm.MCPTool(
+        mcp_tool=SimpleNamespace(name="previous_tool", description="", inputSchema={}),
+        mcp_client=SimpleNamespace(),
+        mcp_server_name="dummy",
+    )
+    manager.func_list.append(previous_tool)
+
+    async def fake_connect(self, config, name):
+        pass
+
+    async def fake_list_tools(self):
+        # Tool names must be strings to be sanitized for the LLM API.
+        self.tools = [SimpleNamespace(name=123, description="", inputSchema={})]
+
+    async def fake_cleanup(self):
+        cleanup_calls.append(self)
+
+    monkeypatch.setattr(ftm.MCPClient, "connect_to_server", fake_connect)
+    monkeypatch.setattr(ftm.MCPClient, "list_tools_and_save", fake_list_tools)
+    monkeypatch.setattr(ftm.MCPClient, "cleanup", fake_cleanup)
+
+    start = asyncio.get_running_loop().time()
+    with pytest.raises(TypeError):
+        await manager.enable_mcp_server("dummy", {"command": "python"}, timeout=5)
+    elapsed = asyncio.get_running_loop().time() - start
+
+    assert elapsed < 2, "registration errors must not wait for the timeout"
+    assert len(cleanup_calls) == 1
+    assert "dummy" not in manager.mcp_client_dict
+    assert manager.func_list == [previous_tool], (
+        "failed registration must not touch func_list"
+    )
 
 
 @pytest.mark.asyncio

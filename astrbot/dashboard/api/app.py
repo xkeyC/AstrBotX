@@ -12,6 +12,7 @@ from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
 from astrbot.core.log import LogManager
 from astrbot.dashboard.responses import ApiError, error
+from astrbot.dashboard.services.agent_config_service import AgentConfigService
 from astrbot.dashboard.services.api_key_service import ApiKeyService
 from astrbot.dashboard.services.auth_service import AuthService
 from astrbot.dashboard.services.backup_service import BackupService
@@ -112,6 +113,7 @@ def create_dashboard_asgi_app(
         core_lifecycle.astrbot_config,
         dashboard_static_folder=static_folder,
     )
+    chat_service = ChatService(db, core_lifecycle)
     app.state.services = SimpleNamespace(
         config_profiles=ConfigProfileService(core_lifecycle, db),
         config_display=ConfigDisplayService(core_lifecycle),
@@ -120,7 +122,7 @@ def create_dashboard_asgi_app(
         api_keys=ApiKeyService(db),
         auth=AuthService(db, core_lifecycle.astrbot_config),
         backups=BackupService(db, core_lifecycle),
-        chat=ChatService(db, core_lifecycle),
+        chat=chat_service,
         chat_projects=ChatUIProjectService(db),
         codex=CodexService(core_lifecycle),
         commands=CommandService(core_lifecycle.astrbot_config, core_lifecycle),
@@ -128,7 +130,7 @@ def create_dashboard_asgi_app(
         cron=CronService(core_lifecycle),
         files=FileService(),
         knowledge_bases=KnowledgeBaseService(core_lifecycle),
-        live_chat=LiveChatService(db, core_lifecycle),
+        live_chat=LiveChatService(db, core_lifecycle, chat_service),
         local_infra=LocalInfraService(core_lifecycle),
         logs=LogService(
             log_broker,
@@ -149,6 +151,11 @@ def create_dashboard_asgi_app(
         sessions=SessionManagementService(core_lifecycle, db),
         skills=SkillsService(core_lifecycle),
         stats=stats,
+        agent_configs=AgentConfigService(
+            core_lifecycle.agent_configs,
+            core_lifecycle.agent_runtimes,
+            core_lifecycle.astrbot_config_mgr,
+        ),
         t2i=T2iService(core_lifecycle),
         tools=ToolsService(core_lifecycle),
         updates=UpdateService(

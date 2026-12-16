@@ -14,6 +14,11 @@ import os
 from astrbot.core import content_moderation, logger
 from astrbot.core.agent.message import TextPart
 from astrbot.core.agent.tool import ToolSet
+from astrbot.core.astr_agent_runtime.tools.message_tools import (
+    GetGroupMessageHistoryTool,
+    GetMsgAttachmentTool,
+    SendMessageToUserTool,
+)
 from astrbot.core.astr_main_agent import (
     PERSONA_ALLOWED_TOOLS_EXTRA_KEY,
     MainAgentBuildConfig,
@@ -35,11 +40,6 @@ from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
-from astrbot.core.tools.message_tools import (
-    GetGroupMessageHistoryTool,
-    GetMsgAttachmentTool,
-    SendMessageToUserTool,
-)
 from astrbot.core.utils.media_utils import MediaResolver
 
 
@@ -188,8 +188,10 @@ async def prepare_codex_request(
     if config.computer_use_runtime == "sandbox":
         _apply_sandbox_tools(config, req, req.session_id or event.unified_msg_origin)
     if config.computer_use_runtime == "sandbox" and req.func_tool:
-        from astrbot.core.tools.computer_tools.apply_patch import ApplyPatchTool
-        from astrbot.core.tools.computer_tools.codex_exec import (
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.apply_patch import (
+            ApplyPatchTool,
+        )
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.codex_exec import (
             ExecCommandTool,
             WriteStdinTool,
         )
@@ -231,7 +233,7 @@ async def prepare_codex_request(
     # Every request carries it, so the tool set stays the same: a tool that
     # outlives the tool call timeout keeps running as a task, and the model
     # waits for it or cancels it through this tool (tool_tasks).
-    from astrbot.core.tools.tool_tasks import ToolTaskTool
+    from astrbot.core.astr_agent_runtime.tools.tool_tasks import ToolTaskTool
 
     req.func_tool.add_tool(ToolTaskTool())
     # Attachment placeholders in group history carry ids on platforms that

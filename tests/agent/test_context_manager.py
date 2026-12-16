@@ -1,5 +1,6 @@
 """Comprehensive tests for ContextManager."""
 
+import math
 import sys
 from pathlib import Path
 from typing import Literal
@@ -12,15 +13,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from astrbot.core.agent.context.config import ContextConfig
 from astrbot.core.agent.context.manager import ContextManager
+from astrbot.core.agent.context.token_counter import EstimateTokenCounter
 from astrbot.core.agent.message import (
     AudioURLPart,
     ImageURLPart,
     Message,
     TextPart,
+    ThinkPart,
     ToolCall,
 )
-from astrbot.core.agent.tool import ToolSet
-from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.entities import LLMResponse, TokenUsage
 from astrbot.core.provider.sources.request_retry import retry_provider_request
 
 
@@ -88,17 +90,6 @@ class CharTokenCounter:
         return sum(len(m.content) for m in messages if isinstance(m.content, str))
 
 
-@pytest.fixture
-def astrbot_caplog(caplog):
-    """AstrBot's logger does not propagate to the root logger, so caplog only
-    sees its records with the capture handler attached to it directly."""
-    from astrbot.core import logger
-
-    logger.addHandler(caplog.handler)
-    yield caplog
-    logger.removeHandler(caplog.handler)
-
-
 class TestContextManager:
     """Test suite for ContextManager."""
 
@@ -131,19 +122,16 @@ class TestContextManager:
     def test_init_with_llm_compressor(self):
         """Test initialization with LLM-based compression."""
         mock_provider = MockProvider()
-        tools = ToolSet()
         config = ContextConfig(
             llm_compress_provider=mock_provider,  # type: ignore
             llm_compress_keep_recent_ratio=0.15,
             llm_compress_instruction="Summarize the conversation",
-            llm_compress_tools=tools,
         )
         manager = ContextManager(config)
 
         from astrbot.core.agent.context.compressor import LLMSummaryCompressor
 
         assert isinstance(manager.compressor, LLMSummaryCompressor)
-        assert manager.compressor.tools is tools
 
     def test_init_with_truncate_compressor(self):
         """Test initialization with truncate-based compression (default)."""
@@ -160,9 +148,14 @@ class TestContextManager:
 
         provider = MockProvider()
         provider.text_chat = AsyncMock(
-            return_value=LLMResponse(role="assistant", completion_text="  ")
+            return_value=LLMResponse(
+                role="assistant", completion_text="  ", usage=TokenUsage(output=3)
+            )
         )
-        compressor = LLMSummaryCompressor(provider=provider, keep_recent_ratio=0.15)  # type: ignore[arg-type]
+        sink = AsyncMock()
+        compressor = LLMSummaryCompressor(
+            provider=provider, keep_recent_ratio=0.15, request_event_emitter=sink
+        )  # type: ignore[arg-type]
         messages = self.create_messages(6)
 
         with patch("astrbot.core.agent.context.compressor.logger") as mock_logger:
@@ -172,6 +165,13 @@ class TestContextManager:
         mock_logger.warning.assert_called_once_with(
             "LLM context compression returned an empty summary."
         )
+
+        recorded = sink.await_args.args[0]
+        assert recorded.type == "message.appended"
+        assert recorded.data["purpose"] == "compaction"
+        assert recorded.data["status"] == "completed"
+        assert recorded.data["message"]["_no_save"] is True
+        assert recorded.data["usage"]["output_tokens"] == 3
 
     @pytest.mark.asyncio
     async def test_llm_compressor_handles_textpart_content(self):
@@ -206,11 +206,11 @@ class TestContextManager:
             compressor.TASK_CONTINUATION_INSTRUCTION in summary_contexts[-1]["content"]
         )
 
-        assert len(result) == 3
+        assert len(result) == 4
         assert result[0].role == "user"
         assert isinstance(result[0].content, str)
         assert result[0].content.strip()
-        assert "previous history conversation summary" in result[0].content
+        assert "Hello" in result[0].content
         assert result[-1].content == [TextPart(text="Sure")]
 
     @pytest.mark.asyncio
@@ -235,10 +235,8 @@ class TestContextManager:
         summary_contexts = provider.last_text_chat_kwargs["contexts"]
         assert summary_contexts[0] == {"role": "system", "content": "System prompt"}
         assert summary_contexts[1] == {"role": "user", "content": "Old question"}
-        assert summary_contexts[2] == {
-            "role": "user",
-            "content": "Current question",
-        }
+        assert summary_contexts[2]["role"] == "assistant"
+        assert summary_contexts[2]["content"]
         assert summary_contexts[3]["role"] == "user"
         assert instruction in summary_contexts[3]["content"]
         assert (
@@ -282,13 +280,13 @@ class TestContextManager:
         assert summary_contexts[1]["tool_calls"]
         assert summary_contexts[2]["role"] == "tool"
         assert summary_contexts[2]["tool_call_id"] == "call_1"
-        assert summary_contexts[3]["role"] == "user"
-        assert "Summarize the whole trajectory." in summary_contexts[3]["content"]
+        assert summary_contexts[3]["role"] == "assistant"
+        assert summary_contexts[4]["role"] == "user"
+        assert "Summarize the whole trajectory." in summary_contexts[4]["content"]
         assert (
-            compressor.TASK_CONTINUATION_INSTRUCTION in summary_contexts[3]["content"]
+            compressor.TASK_CONTINUATION_INSTRUCTION in summary_contexts[4]["content"]
         )
-        assert result[0] is messages[0]
-        assert all(original not in result for original in messages[1:])
+        assert all(original not in result for original in messages)
         assert len(result) == 2
 
     @pytest.mark.asyncio
@@ -312,9 +310,9 @@ class TestContextManager:
         summary_contexts = provider.last_text_chat_kwargs["contexts"]
         assert summary_contexts[0] == {"role": "user", "content": "Old question"}
         assert summary_contexts[1] == {"role": "assistant", "content": "Old answer"}
-        assert any(msg.get("content") == "Current question" for msg in summary_contexts)
-        assert summary_contexts[-1]["role"] == "user"
-        assert "Summarize old context." in summary_contexts[-1]["content"]
+        assert not any(
+            msg.get("content") == "Current question" for msg in summary_contexts
+        )
         assert result[-1] is messages[2]
 
     @pytest.mark.asyncio
@@ -356,9 +354,42 @@ class TestContextManager:
         assert summary_contexts[0]["role"] == "system"
         assert summary_contexts[1]["role"] == "user"
         assert summary_contexts[2]["role"] == "assistant"
-        assert len(result) == 2
+        assert len(result) == 3
         assert result[0] is messages[0]
         assert result[1].role == "user"
+        assert result[2].role == "assistant"
+
+    @pytest.mark.asyncio
+    async def test_llm_compressor_preserves_active_tool_round(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        tc = {"type": "function", "function": {"name": "ls", "arguments": "{}"}}
+        p = MockProvider()
+        m1 = [
+            Message(role="system", content="System prompt"),
+            Message(role="user", content="Inspect server"),
+            Message(role="assistant", content=None, tool_calls=[{"id": "c1", **tc}]),
+            Message(role="tool", content="x" * 1000, tool_call_id="c1"),
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[{"id": "c2", **tc}, {"id": "c3", **tc}],
+            ),
+            Message(role="tool", content="res2", tool_call_id="c2"),
+            Message(role="tool", content="res3", tool_call_id="c3"),
+        ]
+        r1 = await LLMSummaryCompressor(provider=p, keep_recent_ratio=0.15)(m1)  # type: ignore[arg-type]
+        assert r1[3] is m1[1] and r1[4:] == m1[4:]
+        assert p.last_text_chat_kwargs["contexts"][1]["role"] == "user"
+
+        m2 = [
+            Message(role="system", content="S" * 4000),
+            Message(role="user", content="Old"),
+            Message(role="assistant", content="Done"),
+            *m1[1:],
+        ]
+        r2 = await LLMSummaryCompressor(provider=p, keep_recent_ratio=0.3)(m2)  # type: ignore[arg-type]
+        assert r2[3:] == m2[3:]
 
     @pytest.mark.asyncio
     async def test_llm_compressor_sanitizes_context_for_text_only_provider(self):
@@ -434,9 +465,7 @@ class TestContextManager:
         summary_contexts = provider.last_text_chat_kwargs["contexts"]
         assert summary_contexts[0] == {"role": "user", "content": "a" * 200}
         assert summary_contexts[1] == {"role": "assistant", "content": "b" * 200}
-        assert any(msg.get("content") == "c" * 10 for msg in summary_contexts)
-        assert summary_contexts[-1]["role"] == "user"
-        assert "Summarize." in summary_contexts[-1]["content"]
+        assert not any(msg.get("content") == "c" * 10 for msg in summary_contexts)
         assert result[-4:] == messages[2:]
 
     # ==================== Empty and Edge Cases ====================
@@ -686,7 +715,7 @@ class TestContextManager:
 
     @pytest.mark.asyncio
     async def test_fallback_keeps_latest_round_when_it_alone_exceeds_limit(
-        self, astrbot_caplog
+        self, caplog
     ):
         config = ContextConfig(
             max_context_tokens=1000,
@@ -699,7 +728,96 @@ class TestContextManager:
         result = await manager.process(messages)
 
         assert result == [messages[0], messages[-1]]
-        assert "only the latest round left" in astrbot_caplog.text
+        assert "only the latest round left" in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("summary", [False, True])
+    async def test_token_fallback_keeps_internal_notice_with_oversized_request(
+        self, summary
+    ):
+        """The last internal notice cannot replace the active request in fallback."""
+        from astrbot.core.agent.message import dump_messages, load_messages
+
+        original = self._rounds_with_tool_chain("f" * 900)
+        messages = load_messages(
+            dump_messages(original)
+            + [
+                {"role": "assistant", "content": "Working"},
+                {
+                    "role": "user",
+                    "content": "Internal notice",
+                    "_turn_continuation": True,
+                },
+            ]
+        )
+        config = ContextConfig(
+            max_context_tokens=1000,
+            llm_compress_provider=FailingProvider() if summary else None,
+            custom_token_counter=CharTokenCounter(),
+        )
+
+        result = await ContextManager(config).process(messages)
+
+        assert result == [messages[0], *messages[-3:]]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("summary", [False, True])
+    @pytest.mark.parametrize("custom_counter", [False, True])
+    @pytest.mark.parametrize("oversized_latest", [False, True])
+    async def test_fallback_preserves_mixed_rounds_and_custom_token_counts(
+        self, summary, custom_counter, oversized_latest
+    ):
+        """Keep whole tool rounds and honor non-additive custom token counters."""
+
+        class RequestOverheadCounter(EstimateTokenCounter):
+            def count_tokens(self, messages, trusted_token_usage=0):
+                return super().count_tokens(messages, trusted_token_usage) + 1000
+
+        counter = RequestOverheadCounter() if custom_counter else EstimateTokenCounter()
+        original = self._rounds_with_tool_chain(
+            "f" * (5000 if oversized_latest else 20)
+        )
+        messages = [
+            original[0],
+            Message(
+                role="user",
+                content=[
+                    TextPart(text="old context 中文 😀" * 1000),
+                    ImageURLPart(
+                        image_url=ImageURLPart.ImageURL(
+                            url="https://example.com/image.png"
+                        )
+                    ),
+                    AudioURLPart(
+                        audio_url=AudioURLPart.AudioURL(
+                            url="https://example.com/audio.wav"
+                        )
+                    ),
+                ],
+            ),
+            Message(role="assistant", content=[ThinkPart(think="old reasoning" * 100)]),
+            *original[1:],
+        ]
+        before = [message.model_dump() for message in messages]
+        expected = (
+            [messages[0], messages[-1]]
+            if oversized_latest
+            else [original[0], *original[3:]]
+        )
+        config = ContextConfig(
+            max_context_tokens=(
+                100
+                if oversized_latest
+                else math.ceil(counter.count_tokens(expected) / 0.82)
+            ),
+            llm_compress_provider=FailingProvider() if summary else None,  # type: ignore[arg-type]
+            custom_token_counter=counter if custom_counter else None,
+        )
+
+        result = await ContextManager(config).process(messages)
+
+        assert result == expected
+        assert [message.model_dump() for message in messages] == before
 
     @pytest.mark.asyncio
     async def test_llm_summary_is_requested_once(self):
@@ -714,6 +832,34 @@ class TestContextManager:
 
         assert result is messages
         assert provider.attempts == 1
+
+    @pytest.mark.asyncio
+    async def test_custom_compressor_receives_matching_history_and_token_count(self):
+        """Custom compression checks must see the current retained messages."""
+        from astrbot.core.agent.context.compressor import TruncateByTurnsCompressor
+
+        counter = EstimateTokenCounter()
+
+        class InspectingCompressor(TruncateByTurnsCompressor):
+            async def __call__(self, messages):
+                return messages
+
+            def should_compress(self, messages, current_tokens, max_tokens):
+                assert current_tokens == counter.count_tokens(messages)
+                return super().should_compress(messages, current_tokens, max_tokens)
+
+        messages = self._rounds_with_tool_chain("latest request")
+        before = [message.model_dump() for message in messages]
+        manager = ContextManager(
+            ContextConfig(
+                max_context_tokens=100, custom_compressor=InspectingCompressor()
+            )
+        )
+
+        result = await manager.process(messages)
+
+        assert result == [messages[0], messages[-1]]
+        assert [message.model_dump() for message in messages] == before
 
     # ==================== Combined Truncation and Compression Tests ====================
 
@@ -753,23 +899,6 @@ class TestContextManager:
             mock_truncate.assert_called_once()
 
     # ==================== Error Handling Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_error_handling_returns_original_messages(self):
-        """Test that errors during processing return original messages."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(5)
-
-        # Make compressor raise an exception
-        with patch.object(
-            manager.compressor, "__call__", side_effect=Exception("Test error")
-        ):
-            result = await manager.process(messages)
-
-            # Should return original messages despite error
-            assert result == messages
 
     @pytest.mark.asyncio
     async def test_error_handling_logs_exception(self):
@@ -896,38 +1025,6 @@ class TestContextManager:
         # Should need compression if tokens > 82 (0.82 * 100)
         assert needs_compression == (tokens > 82)
 
-    # ==================== Truncator Halving Tests ====================
-
-    def test_truncate_by_halving_basic(self):
-        """Test truncate_by_halving removes middle 50%."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = self.create_messages(10)
-        result = manager.truncator.truncate_by_halving(messages)
-
-        # Should keep roughly half
-        assert len(result) < len(messages)
-
-    def test_truncate_by_halving_empty_list(self):
-        """Test truncate_by_halving with empty list."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        result = manager.truncator.truncate_by_halving([])
-
-        assert result == []
-
-    def test_truncate_by_halving_single_message(self):
-        """Test truncate_by_halving with single message."""
-        config = ContextConfig()
-        manager = ContextManager(config)
-
-        messages = [self.create_message("user", "Hello")]
-        result = manager.truncator.truncate_by_halving(messages)
-
-        assert len(result) <= 1
-
     # ==================== Complex Scenarios ====================
 
     @pytest.mark.asyncio
@@ -960,137 +1057,6 @@ class TestContextManager:
         if len(non_system) >= 2:
             # Should start with user
             assert non_system[0].role == "user"
-
-    @pytest.mark.asyncio
-    async def test_compression_threshold_default(self):
-        """Test that compression threshold is used correctly."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        # Verify the default threshold is 0.82
-        assert manager.compressor.compression_threshold == 0.82
-
-        # Test threshold logic
-        messages = [self.create_message("user", "x" * 81)]  # ~24 tokens
-        tokens = manager.token_counter.count_tokens(messages)
-
-        needs_compression = manager.compressor.should_compress(messages, tokens, 100)
-        # Should not compress if below threshold
-        assert needs_compression == (tokens > 82)
-
-    @pytest.mark.asyncio
-    async def test_large_batch_processing(self):
-        """Test processing a large batch of messages."""
-        config = ContextConfig(
-            enforce_max_turns=10, max_context_tokens=1000, truncate_turns=2
-        )
-        manager = ContextManager(config)
-
-        # Create 100 messages (50 turns)
-        messages = self.create_messages(100)
-
-        result = await manager.process(messages)
-
-        # Should be significantly reduced
-        assert len(result) < 100
-        assert len(result) > 0
-
-    @pytest.mark.asyncio
-    async def test_config_persistence(self):
-        """Test that config settings are respected throughout processing."""
-        config = ContextConfig(
-            max_context_tokens=500,
-            enforce_max_turns=5,
-            truncate_turns=2,
-            llm_compress_keep_recent_ratio=0.15,
-        )
-        manager = ContextManager(config)
-
-        # Verify config is stored
-        assert manager.config.max_context_tokens == 500
-        assert manager.config.enforce_max_turns == 5
-        assert manager.config.truncate_turns == 2
-        assert manager.config.llm_compress_keep_recent_ratio == 0.15
-
-    # ==================== Run Compression Tests ====================
-
-    @pytest.mark.asyncio
-    async def test_run_compression_calls_compressor(self):
-        """Test _run_compression calls compressor."""
-        config = ContextConfig(max_context_tokens=100)
-        manager = ContextManager(config)
-
-        messages = self.create_messages(5)
-        compressed = self.create_messages(3)
-
-        # Create a mock compressor
-        mock_compressor = AsyncMock()
-        mock_compressor.compression_threshold = 0.82
-        mock_compressor.return_value = compressed
-        mock_compressor.should_compress = MagicMock(return_value=False)
-        manager.compressor = mock_compressor
-
-        result = await manager._run_compression(messages, prev_tokens=100)
-
-        # Compressor __call__ should be invoked
-        mock_compressor.assert_called_once_with(messages)
-        assert result == compressed
-
-    @pytest.mark.asyncio
-    async def test_run_compression_applies_compressor_through_process(self):
-        """Test _run_compression calls compressor when needed through process()."""
-        config = ContextConfig(max_context_tokens=100, truncate_turns=1)
-        manager = ContextManager(config)
-
-        # Create messages that will trigger compression
-        messages = [self.create_message("user", "x" * 300)]  # ~90 tokens > 82 threshold
-        compressed = [self.create_message("user", "short")]  # Much smaller
-
-        # Create a mock compressor
-        mock_compressor = AsyncMock()
-        mock_compressor.compression_threshold = 0.82
-        mock_compressor.return_value = compressed
-
-        # Mock should_compress to return True first time, False after
-        call_count = 0
-
-        def mock_should_compress(*args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            return call_count == 1
-
-        mock_compressor.should_compress = mock_should_compress
-        manager.compressor = mock_compressor
-
-        result = await manager.process(messages)
-
-        # Compressor should have been called
-        mock_compressor.assert_called_once()
-        assert len(result) <= len(messages)
-
-    @pytest.mark.asyncio
-    async def test_llm_compression_with_mock_provider(self):
-        """Test LLM compression using MockProvider."""
-        mock_provider = MockProvider()
-        config = ContextConfig(
-            llm_compress_provider=mock_provider,  # type: ignore
-            llm_compress_keep_recent_ratio=0.15,
-            llm_compress_instruction="请总结对话内容",
-            max_context_tokens=100,
-        )
-        manager = ContextManager(config)
-
-        # Create messages that will trigger compression
-        messages = [
-            self.create_message("user", "x" * 100),
-            self.create_message("assistant", "y" * 100),
-            self.create_message("user", "z" * 100),
-        ]
-
-        result = await manager.process(messages)
-
-        # Should have been compressed
-        assert len(result) <= len(messages)
 
     # ==================== split_into_rounds Tests ====================
 
@@ -1152,6 +1118,25 @@ class TestContextManager:
         rounds = split_into_rounds([])
         assert len(rounds) == 0
 
+    @pytest.mark.parametrize("as_models", [False, True])
+    def test_split_rounds_keeps_internal_user_messages_in_current_round(
+        self, as_models
+    ):
+        """Internal notices must not split a user's request from its result."""
+        from astrbot.core.agent.context.round_utils import split_into_rounds
+        from astrbot.core.agent.message import load_messages
+
+        history = [
+            {"role": "user", "content": "Request"},
+            {"role": "assistant", "content": "Working"},
+            {"role": "user", "content": "Internal notice", "_turn_continuation": True},
+            {"role": "assistant", "content": "Done"},
+            {"role": "user", "content": "Follow-up"},
+        ]
+        messages = load_messages(history) if as_models else history
+
+        assert split_into_rounds(messages) == [messages[:4], messages[4:]]
+
     def test_split_rounds_accepts_message_objects(self):
         """Message objects can be split without converting them to dictionaries."""
         from astrbot.core.agent.context.round_utils import split_into_rounds
@@ -1169,3 +1154,69 @@ class TestContextManager:
         assert rounds[0][0] is messages[0]
         assert rounds[1][0] is messages[1]
         assert rounds[2][0] is messages[3]
+
+    @pytest.mark.asyncio
+    async def test_summary_compressor_retries_without_media_after_failure(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        provider = MockProvider()
+        provider.text_chat = AsyncMock(
+            side_effect=[
+                TimeoutError(),
+                LLMResponse(role="assistant", completion_text="ok summary"),
+            ]
+        )
+        img = ImageURLPart(
+            image_url=ImageURLPart.ImageURL(url="data:image/png;base64,AA")
+        )
+        msgs = [
+            Message(role="system", content="sys"),
+            Message(role="user", content=[TextPart(text="hi"), img]),
+            Message(role="assistant", content="done"),
+        ]
+        result = await LLMSummaryCompressor(
+            provider=provider,  # type: ignore[arg-type]
+            keep_recent_ratio=0.0,
+        )(msgs)
+        assert [
+            "image_url" in str(call.kwargs["contexts"])
+            for call in provider.text_chat.await_args_list
+        ] == [True, False]
+        assert any("ok summary" in str(m.content) for m in result)
+
+
+@pytest.mark.asyncio
+async def test_compression_failure_falls_back_proportionally_without_losing_latest():
+    """LLM summary 413 and raising/mutating compressors drop only needed old rounds."""
+    provider = MagicMock()
+    provider.provider_config = {"id": "p"}
+    provider.get_model.return_value = "m"
+    provider.text_chat = AsyncMock(side_effect=RuntimeError("413 payload too large"))
+    messages = [
+        Message(role=role, content=f"{role[0] * 10}{i}")
+        for i in range(5)
+        for role in ("user", "assistant")
+    ]
+
+    res = await ContextManager(
+        ContextConfig(max_context_tokens=50, llm_compress_provider=provider)
+    ).process(messages, trusted_token_usage=100)
+    assert provider.text_chat.await_count == 1
+    assert res == messages[-4:]
+
+    class MutatingFailingCompressor:
+        calls = 0
+
+        async def __call__(self, msgs):
+            self.calls += 1
+            msgs.pop()
+            raise RuntimeError("boom")
+
+        def should_compress(self, msgs, tokens, max_tokens):
+            return tokens > max_tokens
+
+    comp = MutatingFailingCompressor()
+    res2 = await ContextManager(
+        ContextConfig(max_context_tokens=50, custom_compressor=comp)
+    ).process(messages, trusted_token_usage=100)
+    assert comp.calls == 1 and res2 == messages[-4:]

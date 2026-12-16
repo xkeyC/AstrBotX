@@ -1105,6 +1105,9 @@ async def test_big_message_images_go_in_requests_under_the_size_cap(
 
 @pytest.mark.asyncio
 async def test_the_history_tool_leaves_out_flagged_messages(service, tmp_path):
+    from astrbot.core.astr_agent_runtime.tools.message_tools import (
+        GetGroupMessageHistoryTool,
+    )
     from astrbot.core.db.sqlite import SQLiteDatabase
     from astrbot.core.message.components import Plain
     from astrbot.core.message.message_event_result import MessageChain
@@ -1112,7 +1115,6 @@ async def test_the_history_tool_leaves_out_flagged_messages(service, tmp_path):
     from astrbot.core.platform_message_history_mgr import (
         PlatformMessageHistoryManager,
     )
-    from astrbot.core.tools.message_tools import GetGroupMessageHistoryTool
 
     db = SQLiteDatabase(str(tmp_path / "history.db"))
     manager = PlatformMessageHistoryManager(db)
@@ -1224,11 +1226,10 @@ def test_the_blocked_reply_can_be_set(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_blocked_message_gets_the_configured_reply(monkeypatch):
-    from tests.unit.test_third_party_agent_sub_stage import _process_with
-
     from astrbot.core.pipeline.process_stage.method.agent_sub_stages import (
         third_party,
     )
+    from tests.unit.test_third_party_agent_sub_stage import _process_with
 
     monkeypatch.setattr(
         third_party.content_moderation,

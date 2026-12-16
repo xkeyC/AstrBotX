@@ -3,6 +3,10 @@ import pytest
 from scripts.verify_prompt_cache_structure import verify_structure
 
 
+@pytest.mark.skip(
+    reason="Drives the internal agent pipeline (build_main_agent), which v4.30 "
+    "rewrote and the fork does not run (Codex is the only runner)."
+)
 @pytest.mark.asyncio
 async def test_multi_turn_conversation_keeps_a_reusable_prompt_prefix():
     reports = await verify_structure()

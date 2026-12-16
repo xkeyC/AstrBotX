@@ -26,23 +26,68 @@
     "codex_runner": {
       "description": "Codex Configuration",
       "hint": "Runs the agent loop inside Codex in-process; plugin tools are exposed as Codex dynamic tools. The model, model provider, reasoning effort and prompts are set on the Codex page.",
-      "agent_runner": { "config": {
-        "tool_mode": {"description": "Tool Mode", "hint": "code_mode_only: the model orchestrates every tool through JS exec; tools load on demand, so their number does not affect the prompt or its cache (recommended)."},
-        "code_mode_host": {"description": "Code Mode Host Path", "hint": "The codex-code-mode-host executable; empty uses the one shipped inside the installed binding."},
-        "exec_as_function_tool": {"description": "Expose exec as a Function Tool", "hint": "Turn on for providers without grammar-constrained tools (non-OpenAI)."},
-        "web_search": {"description": "Enable Codex Web Search"},
-        "codex_home": {"description": "CODEX_HOME", "hint": "Empty uses data/codex_home (login state, config.toml, session records and memories). Separate from the local Codex CLI's ~/.codex."},
-        "proxy": {"description": "Codex Proxy", "hint": "All of Codex's traffic (model requests, sign-in, realtime voice) goes through this proxy; the rest of AstrBot is unaffected. socks5://, socks5h:// or http://, e.g. socks5://127.0.0.1:7890; put credentials in the URL (socks5://user:pass@host:port). When set, it takes precedence over the HTTP proxy in System Settings; when empty, Codex uses the http_proxy-style environment variables (the System Settings HTTP proxy is written there too) and connects directly if none is set."},
-        "cwd": {"description": "Working Directory", "hint": "Empty gives each session its own data/codex_workspaces/<session>."},
-        "thread_config": {"description": "Thread Config Overrides", "hint": "Dotted Codex config.toml keys applied to each thread."},
-        "show_commentary": {"description": "Send Progress Commentary", "hint": "Also send Codex commentary-phase messages to the user."},
-        "safety_mode": {"description": "Inject Safety Prompt"},
-        "sync_history": {"description": "Mirror Conversation History", "hint": "Copy exchanges into AstrBot history for display only; the Codex thread keeps the real context."},
-        "memory_enabled": {"description": "Enable Codex Memories", "hint": "Each chat gets its own memories; only private chats of users granted global memory may write to the shared store, group chats stay local."},
-        "memory_auto_consolidate": {"description": "Consolidate Memories Periodically", "hint": "When off, only immediate notes are kept and nothing is consolidated in the background (consolidation needs the codex executable)."},
-        "tool_call_timeout": {"description": "Tool Call Timeout (seconds)", "hint": "In a Codex chat, a local plugin tool running longer than this is not stopped: it keeps running in the background, and the model is reminded and decides whether to wait for its result or cancel it (astrbot_tool_task). MCP tools, and tools in a plugin's own LLM calls, are still stopped at the timeout."},
-        "turn_timeout": {"description": "Turn Timeout (seconds)", "hint": "Longest a member's turn may run. Admins default to 2 hours; permission groups in Permissions can override it."}
-      } }
+      "agent_runner": {
+        "config": {
+          "tool_mode": {
+            "description": "Tool Mode",
+            "hint": "code_mode_only: the model orchestrates every tool through JS exec; tools load on demand, so their number does not affect the prompt or its cache (recommended)."
+          },
+          "code_mode_host": {
+            "description": "Code Mode Host Path",
+            "hint": "The codex-code-mode-host executable; empty uses the one shipped inside the installed binding."
+          },
+          "exec_as_function_tool": {
+            "description": "Expose exec as a Function Tool",
+            "hint": "Turn on for providers without grammar-constrained tools (non-OpenAI)."
+          },
+          "web_search": {
+            "description": "Enable Codex Web Search"
+          },
+          "codex_home": {
+            "description": "CODEX_HOME",
+            "hint": "Empty uses data/codex_home (login state, config.toml, session records and memories). Separate from the local Codex CLI's ~/.codex."
+          },
+          "proxy": {
+            "description": "Codex Proxy",
+            "hint": "All of Codex's traffic (model requests, sign-in, realtime voice) goes through this proxy; the rest of AstrBot is unaffected. socks5://, socks5h:// or http://, e.g. socks5://127.0.0.1:7890; put credentials in the URL (socks5://user:pass@host:port). When set, it takes precedence over the HTTP proxy in System Settings; when empty, Codex uses the http_proxy-style environment variables (the System Settings HTTP proxy is written there too) and connects directly if none is set."
+          },
+          "cwd": {
+            "description": "Working Directory",
+            "hint": "Empty gives each session its own data/codex_workspaces/<session>."
+          },
+          "thread_config": {
+            "description": "Thread Config Overrides",
+            "hint": "Dotted Codex config.toml keys applied to each thread."
+          },
+          "show_commentary": {
+            "description": "Send Progress Commentary",
+            "hint": "Also send Codex commentary-phase messages to the user."
+          },
+          "safety_mode": {
+            "description": "Inject Safety Prompt"
+          },
+          "sync_history": {
+            "description": "Mirror Conversation History",
+            "hint": "Copy exchanges into AstrBot history for display only; the Codex thread keeps the real context."
+          },
+          "memory_enabled": {
+            "description": "Enable Codex Memories",
+            "hint": "Each chat gets its own memories; only private chats of users granted global memory may write to the shared store, group chats stay local."
+          },
+          "memory_auto_consolidate": {
+            "description": "Consolidate Memories Periodically",
+            "hint": "When off, only immediate notes are kept and nothing is consolidated in the background (consolidation needs the codex executable)."
+          },
+          "tool_call_timeout": {
+            "description": "Tool Call Timeout (seconds)",
+            "hint": "In a Codex chat, a local plugin tool running longer than this is not stopped: it keeps running in the background, and the model is reminded and decides whether to wait for its result or cancel it (astrbot_tool_task). MCP tools, and tools in a plugin's own LLM calls, are still stopped at the timeout."
+          },
+          "turn_timeout": {
+            "description": "Turn Timeout (seconds)",
+            "hint": "Longest a member's turn may run. Admins default to 2 hours; permission groups in Permissions can override it."
+          }
+        }
+      }
     },
     "ai": {
       "description": "Model",
@@ -75,12 +120,14 @@
     "persona": {
       "description": "Persona",
       "hint": "Set the default persona for AI conversations. Personas can be managed in the Persona tab.",
-      "agent_runner": { "config": {
-        "persona_id": {
-          "description": "Default Persona",
-          "hint": "Used when a conversation has no persona of its own. A persona set in Session Management or bound by a permission rule takes precedence."
+      "agent_runner": {
+        "config": {
+          "persona_id": {
+            "description": "Default Persona",
+            "hint": "Used when a conversation has no persona of its own. A persona set in Session Management or bound by a permission rule takes precedence."
+          }
         }
-      } }
+      }
     },
     "knowledgebase": {
       "description": "Knowledge Base",
@@ -92,6 +139,10 @@
       "kb_fusion_top_k": {
         "description": "Fusion Search Results Count",
         "hint": "Number of results returned after fusing search results from multiple knowledge bases"
+      },
+      "kb_dense_weight": {
+        "description": "Dense Retrieval Weight",
+        "hint": "Fusion weight between dense and sparse (BM25) retrieval results, from 0 to 1 (default 0.9). Lowering to 0.4–0.5 improves exact keyword recall for corpora rich in proper nouns."
       },
       "kb_final_top_k": {
         "description": "Final Results Count",
@@ -113,7 +164,10 @@
         "computer_use_runtime": {
           "description": "Computer Use Runtime",
           "hint": "Environment the Agent is allowed to access. With the third-party sandbox, every agent file operation (skills included) happens inside the Shipyard Neo sandbox; Codex only orchestrates and never touches this host's files.",
-          "labels": ["No environment", "Third-party sandbox"]
+          "labels": [
+            "No environment",
+            "Third-party sandbox"
+          ]
         },
         "computer_use_require_admin": {
           "description": "Require Admin Permission for Sandbox",
@@ -312,8 +366,8 @@
         "hint": "The base URL used to download files from the Telegram Bot API. The official default normally does not need to be changed."
       },
       "telegram_request_timeout": {
-          "description": "Request timeout (s)",
-          "hint": "How long a Telegram Bot API call waits for an answer or an upload; uploading photos, videos and files gets twice this. Raise it on a slow network or when sending several images at once."
+        "description": "Request timeout (s)",
+        "hint": "How long a Telegram Bot API call waits for an answer or an upload; uploading photos, videos and files gets twice this. Raise it on a slow network or when sending several images at once."
       },
       "bot_token": {
         "description": "Slack Bot Token",
@@ -608,10 +662,6 @@
         "description": "Unified Webhook Mode",
         "hint": "When enabled, use AstrBot unified webhook entry without opening a separate port. Callback URL is /api/v1/webhooks/platforms/{webhook_uuid}."
       },
-      "use_markdown": {
-        "description": "Use Markdown for Proactive Messages",
-        "hint": "When enabled, proactive messages are sent in Markdown mode by default; an explicit use_markdown() call from a plugin takes precedence over this option."
-      },
       "webhook_uuid": {
         "description": "Webhook UUID",
         "hint": "Unique identifier for unified webhook mode; generated when creating the platform."
@@ -759,6 +809,14 @@
     "general": {
       "description": "General",
       "platform_settings": {
+        "locale": {
+          "description": "System language",
+          "hint": "Set the system language for plugins, error replies, and other system messages. Does not change model responses or the WebUI language.",
+          "labels": [
+            "🇨🇳 简体中文",
+            "🇺🇸 English"
+          ]
+        },
         "unique_session": {
           "description": "Isolate Conversation",
           "hint": "On supported platforms, each group member has a separate conversation context when enabled. Manage command permissions under Handlers → Command."
@@ -790,7 +848,7 @@
       },
       "wake_prefix": {
         "description": "Wake Word",
-        "hint": "A list of message prefixes that wake the bot. You can also wake it by mentioning it."
+        "hint": "A list of message prefixes that wake the bot. You can also wake it by mentioning it.\n\nBuilt-in commands such as `/help` and `/sid` also depend on the wake word: in group chats they do not trigger unless the message starts with a wake word; in private chats they trigger without a prefix unless \"Private Messages Require Wake Word\" is enabled."
       },
       "disable_builtin_commands": {
         "description": "Disable Built-in Commands",
@@ -908,6 +966,15 @@
     }
   },
   "access_group": {
+    "blacklist": {
+      "description": "Blacklist",
+      "platform_settings": {
+        "id_blacklist": {
+          "description": "Blocked session IDs",
+          "hint": "Stop processing these sessions. Blacklist takes priority over whitelist, including administrators."
+        }
+      }
+    },
     "name": "Access Control",
     "admins": {
       "description": "Administrators",
@@ -981,7 +1048,6 @@
           },
           "split_mode": {
             "description": "Split Mode",
-            "hint": "Used to segment a message. By default, it will be separated by punctuation marks like period, question mark, etc. For example, filling `[。？！]` will remove all periods, question marks, and exclamation marks. re.findall(r'<regex>', text)",
             "labels": [
               "Regex",
               "Words List"
@@ -989,7 +1055,7 @@
           },
           "regex": {
             "description": "Segmentation Regular Expression",
-            "hint": "Used to identify split points with a regular expression. Prefer patterns that match separators."
+            "hint": "Matches the segments of a message. For example, `[^。]+。?` splits at Chinese full stops."
           },
           "split_words": {
             "description": "Split Word List",
@@ -997,7 +1063,7 @@
           },
           "content_cleanup_rule": {
             "description": "Content Filtering Regular Expression",
-            "hint": "Remove specified content from segmented content. For example, `[。?!]` will remove all periods, question marks, and exclamation marks."
+            "hint": "Removes matching text from each segment. For example, `。$` removes a trailing Chinese full stop."
           }
         }
       }
@@ -1020,6 +1086,10 @@
         "image_caption_provider_id": {
           "description": "Group Chat Image Caption Model",
           "hint": "Used to understand images in group chat records injected into the context."
+        },
+        "image_caption_prompt": {
+          "description": "Group Chat Image Caption Prompt",
+          "hint": "Only affects image captions in group chat history. This field follows the default image caption prompt until edited. Clear it to use the default again."
         },
         "group_message_history_enable": {
           "description": "Persist Group Chat Messages",
@@ -1133,8 +1203,8 @@
         "hint": "External services may access AstrBot's backend through callback links generated by AstrBot (such as file download links). Since AstrBot cannot automatically determine the externally accessible host address in the deployment environment, this configuration item is needed to explicitly specify how external services should access AstrBot's address. Examples: [http://localhost:6185](http://localhost:6185), [https://example.com](https://example.com), etc."
       },
       "disable_metrics": {
-        "description": "Disable Anonymous Usage Statistics",
-        "hint": "When disabled, AstrBot will not upload anonymous usage statistics."
+        "description": "Disable User Experience Improvement Program",
+        "hint": "When enabled, AstrBot will no longer upload the anonymous usage data required by the user experience improvement program."
       },
       "dashboard": {
         "trust_proxy_headers": {
@@ -1410,7 +1480,6 @@
           "Tool use"
         ]
       },
-
       "custom_headers": {
         "description": "Custom request headers",
         "hint": "Key/value pairs added here are sent by AstrBot as custom HTTP headers to the provider. Values must be strings."
@@ -1421,31 +1490,11 @@
       },
       "custom_extra_body": {
         "description": "Custom request body parameters",
-        "hint": "Add extra parameters to requests, such as temperature, top_p, max_tokens, etc.",
+        "hint": "Add extra request parameters supported by the provider (sent directly as top-level SDK extra_body keys; do not wrap them inside another extra_body object). Note: OpenAI-compatible endpoints (including Gemini_OpenAI_API) do not support native Gemini safety_settings; use the native Google Gemini provider for full thinking and safety controls.",
         "template_schema": {
-          "temperature": {
-            "description": "Temperature",
-            "hint": "Controls randomness, typically 0-2. Higher is more random.",
-            "name": "Temperature"
-          },
-          "top_p": {
-            "description": "Top-p sampling",
-            "hint": "Nucleus sampling parameter, usually 0-1. Controls probability mass considered.",
-            "name": "Top-p"
-          },
-          "max_tokens": {
-            "description": "Max tokens",
-            "hint": "Maximum number of generated tokens.",
-            "name": "Max Tokens"
-          },
-          "max_output_tokens": {
-            "description": "Max output tokens",
-            "hint": "Maximum number of generated tokens.",
-            "name": "Max Output Tokens"
-          },
           "reasoning_effort": {
             "description": "Reasoning effort",
-            "hint": "Controls the effort used by reasoning models. Supported values depend on the model.",
+            "hint": "Supported effort levels vary by model, and some options may have no effect.",
             "name": "Reasoning Effort"
           }
         }
@@ -1565,6 +1614,9 @@
       "dashscope_embedding": {
         "hint": "Aliyun DashScope Embedding. Default base URL: https://dashscope.aliyuncs.com/api/v1."
       },
+      "volcengine_embedding": {
+        "hint": "Volcengine Embedding, the default address is https://ark.cn-beijing.volces.com/api/v3. Agent Plan is https://ark.cn-beijing.volces.com/api/plan/v3."
+      },
       "volcengine_cluster": {
         "description": "Volcengine cluster",
         "hint": "For voice cloning models, choose volcano_icl or volcano_icl_concurr; default is volcano_tts."
@@ -1612,6 +1664,10 @@
       "dashscope_tts_voice": {
         "description": "Voice"
       },
+      "dashscope_tts_websocket_url": {
+        "description": "WebSocket Endpoint",
+        "hint": "Optional. Fill in when using a Qwen-Audio-TTS model. Leave blank to use the DashScope SDK default endpoint. Enter a complete WebSocket URL, such as wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference, replacing {WorkspaceId} with your actual workspace ID."
+      },
       "gm_resp_image_modal": {
         "description": "Enable image modality",
         "hint": "When enabled, responses can include images. Requires model support or it will error. See the Google Gemini website for supported models. Tip: if you need image generation, disable the `Enable member recognition` setting for better results."
@@ -1652,11 +1708,7 @@
         "description": "Thinking Config",
         "budget": {
           "description": "Thinking Budget",
-          "hint": "Guides the model on the specific number of thinking tokens to use for reasoning. See: https://ai.google.dev/gemini-api/docs/thinking#set-budget"
-        },
-        "level": {
-          "description": "Thinking Level",
-          "hint": "Recommended for Gemini 3 models and onwards, lets you control reasoning behavior.See: https://ai.google.dev/gemini-api/docs/thinking#thinking-levels"
+          "hint": "Thinking token budget for Gemini 2.5. Leave blank to use the model default. See https://ai.google.dev/gemini-api/docs/thinking#set-budget"
         }
       },
       "anth_thinking_config": {
@@ -1762,6 +1814,21 @@
         "description": "voice",
         "hint": "OpenAI TTS voice. OpenAI defaults: 'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'."
       },
+      "stepfun-tts-voice": {
+        "description": "Voice ID"
+      },
+      "deepseek-tts-voice": {
+        "description": "Voice",
+        "hint": "DeepSeek TTS voice. The corresponding voice_id is sent to the API.",
+        "labels": [
+          "Stella (female, default)",
+          "Tide (male)"
+        ]
+      },
+      "deepseek-tts-filter-markdown": {
+        "description": "Filter Markdown",
+        "hint": "Remove Markdown formatting before synthesis. Enabled by default."
+      },
       "elevenlabs-tts-voice-id": {
         "description": "Voice ID",
         "hint": "ElevenLabs voice ID. Browse and copy voice IDs at https://elevenlabs.io/app/voice-library. Default 'JBFqnCBsd6RMkjVDRZzb' (George)."
@@ -1814,6 +1881,14 @@
         "description": "reference_id",
         "hint": "Fishaudio TTS reference model ID (optional). If set, the model ID is used directly instead of looking up by role name. Example: 626bb6d3f3364c9cbc3aa6a67300a664. More models: https://fish.audio/zh-CN/discovery; open a model detail page to copy the model ID."
       },
+      "fishaudio-tts-format": {
+        "description": "Audio Format",
+        "hint": "Audio format returned by FishAudio TTS. Defaults to wav for backward compatibility; mp3 is recommended for long speech to significantly reduce file size and transfer overhead."
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 Bitrate (kbps)",
+        "hint": "Applies only when Audio Format is set to mp3. Supports 64, 128, or 192 kbps (default: 128)."
+      },
       "whisper_hint": {
         "description": "Notes for local Whisper deployment",
         "hint": "Before enabling, install the openai-whisper library (NVIDIA users download ~2GB mainly for torch and cuda; CPU users download ~1GB), and install ffmpeg. Otherwise STT will not work."
@@ -1858,7 +1933,7 @@
       },
       "max_context_tokens": {
         "description": "Model context window size",
-        "hint": "Maximum context tokens. If 0, it auto-fills from model metadata (if available); you can also edit manually."
+        "hint": "Maximum number of context tokens allowed. Must not exceed the model's maximum context length."
       },
       "dify_api_key": {
         "description": "API Key",

@@ -101,8 +101,8 @@ AGENT_RUNNER_CONFIG_DEFAULTS: dict[str, dict[str, Any]] = {
         # above (text_*) does the talking.
         "realtime_voice": {
             "backend": "builtin",
-            # builtin: voice and realtime model (empty: Codex's defaults).
-            "voice": "",
+            # builtin: the realtime model (empty: Codex's default). Codex
+            # picks the voice itself since rust-v0.178.0.
             "model": "",
             # A WAV file the bot speaks like (relative to the data directory;
             # empty: the server's default voice), what it says (Qwen3-TTS

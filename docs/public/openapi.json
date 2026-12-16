@@ -2923,7 +2923,34 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Ok"
+            "description": "Installed plugins, including plugins that failed to load.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "data"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "ok"
+                    },
+                    "message": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InstalledPlugin"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "description": "**Required scope:** `plugin`"
@@ -5095,6 +5122,9 @@
                   },
                   "active": {
                     "type": "boolean"
+                  },
+                  "resource_key": {
+                    "type": "string"
                   }
                 },
                 "additionalProperties": true
@@ -5191,6 +5221,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5222,6 +5260,14 @@
             "name": "path",
             "in": "query",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource_key",
+            "in": "query",
+            "description": "Skill resource key identifying the source when names overlap.",
             "schema": {
               "type": "string"
             }
@@ -5261,6 +5307,10 @@
                   },
                   "content": {
                     "type": "string"
+                  },
+                  "resource_key": {
+                    "type": "string",
+                    "description": "Skill resource key identifying the source when names overlap."
                   }
                 },
                 "additionalProperties": false
@@ -6053,56 +6103,6 @@
         "description": "**Required scope:** `persona`"
       }
     },
-    "/api/v1/sessions": {
-      "get": {
-        "tags": [
-          "Sessions"
-        ],
-        "summary": "List active UMOs and session status",
-        "operationId": "listSessions",
-        "x-astrbot-scope": "data",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/Page"
-          },
-          {
-            "$ref": "#/components/parameters/PageSize"
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "message_type",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "all",
-                "group",
-                "private"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Ok"
-          }
-        },
-        "description": "**Required scope:** `data`"
-      }
-    },
     "/api/v1/sessions/active-umos": {
       "get": {
         "tags": [
@@ -6180,6 +6180,43 @@
         }
       }
     },
+    "/api/v1/sessions/overrides": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "operationId": "getSessionOverrides",
+        "summary": "Read session overrides and inherited profile values",
+        "x-astrbot-scope": "data",
+        "parameters": [
+          {
+            "name": "umo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "profile_id",
+            "in": "query",
+            "description": "Preview a base profile without saving; empty string follows routing.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        },
+        "description": "**Required scope:** `data`"
+      }
+    },
     "/api/v1/sessions/rules": {
       "get": {
         "tags": [
@@ -6249,58 +6286,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UmoListRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Ok"
-          }
-        },
-        "description": "**Required scope:** `data`"
-      }
-    },
-    "/api/v1/sessions/provider": {
-      "patch": {
-        "tags": [
-          "Sessions"
-        ],
-        "summary": "Batch update session provider selection",
-        "operationId": "batchUpdateSessionProvider",
-        "x-astrbot-scope": "data",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchSessionProviderRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Ok"
-          }
-        },
-        "description": "**Required scope:** `data`"
-      }
-    },
-    "/api/v1/sessions/service": {
-      "patch": {
-        "tags": [
-          "Sessions"
-        ],
-        "summary": "Batch update session service settings",
-        "operationId": "batchUpdateSessionService",
-        "x-astrbot-scope": "data",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchSessionServiceRequest"
               }
             }
           }
@@ -6519,6 +6504,15 @@
               "default": false
             },
             "description": "Paginate by UMO and return all conversation summaries for each selected session."
+          },
+          {
+            "name": "group_webchat",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Combine matching WebChat conversations into one group when group_by_session is enabled."
           },
           {
             "name": "include_history",
@@ -6902,6 +6896,204 @@
         },
         "description": "**Required scope:** `config`"
       }
+    },
+    "/api/v1/chat/workbench/views": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "List registered workbench launcher views",
+        "operationId": "listWorkbenchViews",
+        "x-astrbot-scope": "chat",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          }
+        },
+        "description": "**Required scope:** `chat`"
+      }
+    },
+    "/api/v1/chat/workbench/views/{plugin_name}/{view_name}": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get a registered workbench view entry",
+        "operationId": "getWorkbenchView",
+        "x-astrbot-scope": "chat",
+        "parameters": [
+          {
+            "name": "plugin_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Ok"
+          },
+          "404": {
+            "description": "The view is unavailable or not registered for the launcher."
+          }
+        },
+        "description": "**Required scope:** `chat`"
+      }
+    },
+    "/api/v1/chat/views/{view_id}": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get Chat View",
+        "description": "Return an authorized card snapshot and scoped frontend resources.\n\n**Required scope:** `chat`",
+        "operationId": "get_chat_view_api_v1_chat_views__view_id__get",
+        "parameters": [
+          {
+            "name": "view_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "View Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-astrbot-scope": "chat"
+      }
+    },
+    "/api/v1/chat/views/{view_id}/actions": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Run Chat View Action",
+        "description": "Submit a view action to the authenticated message event pipeline.\n\n**Required scope:** `chat`",
+        "operationId": "run_chat_view_action_api_v1_chat_views__view_id__actions_post",
+        "parameters": [
+          {
+            "name": "view_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "View Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-astrbot-scope": "chat"
+      }
+    },
+    "/api/v1/chat/views/{view_id}/actions/{interaction_id}": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Get Chat View Action",
+        "description": "Read an accepted action without executing plugin code again.\n\n**Required scope:** `chat`",
+        "operationId": "get_chat_view_action_api_v1_chat_views__view_id__actions__interaction_id__get",
+        "parameters": [
+          {
+            "name": "view_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "View Id"
+            }
+          },
+          {
+            "name": "interaction_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Interaction Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "x-astrbot-scope": "chat"
+      }
     }
   },
   "components": {
@@ -7128,6 +7320,92 @@
       }
     },
     "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "ViewActionRequest": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Action Id"
+          },
+          "interaction_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Interaction Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "data": {
+            "title": "Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "interaction_id",
+          "expected_revision"
+        ],
+        "title": "ViewActionRequest",
+        "description": "Untrusted input submitted by a view through the authenticated host."
+      },
       "BotCleanupTarget": {
         "type": "string",
         "enum": [
@@ -7276,7 +7554,8 @@
             "type": "string",
             "enum": [
               "start",
-              "poll"
+              "poll",
+              "verify"
             ]
           },
           "platform_config": {
@@ -7287,6 +7566,10 @@
           },
           "device_code": {
             "type": "string"
+          },
+          "verify_code": {
+            "type": "string",
+            "description": "Digits shown by WeChat for the current QR challenge."
           },
           "qrcode": {
             "type": "string"
@@ -7432,9 +7715,9 @@
             "type": "boolean",
             "description": "Internal WebUI flag for edit/regenerate flows."
           },
-          "_llm_checkpoint_id": {
+          "_turn_id": {
             "type": "string",
-            "description": "Internal WebUI checkpoint override."
+            "description": "Internal WebUI turn ID override."
           },
           "_platform_history_id": {
             "type": "string",
@@ -7683,6 +7966,63 @@
           }
         }
       },
+      "InstalledPlugin": {
+        "type": "object",
+        "required": [
+          "name",
+          "root_dir_name",
+          "activated",
+          "failed"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "root_dir_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "activated": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "Whether the installed plugin failed to load. Disabled plugins can still have failed set to false."
+          },
+          "error": {
+            "type": "string",
+            "description": "The load error for a failed plugin."
+          },
+          "views": {
+            "type": "array",
+            "description": "The plugin's standalone views.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "icon_url": {
+                  "type": "string",
+                  "description": "Signed WebUI image URL for this view. Clients can use it directly as an image source."
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      },
       "PluginUpdateRequest": {
         "type": "object",
         "properties": {
@@ -7763,7 +8103,9 @@
             "type": "string"
           },
           "ignore_version_check": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Accepted for compatibility. Installation always checks AstrBot version requirements."
           },
           "install_method": {
             "type": "string"
@@ -7797,7 +8139,9 @@
             "type": "string"
           },
           "ignore_version_check": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Accepted for compatibility. Installation always checks AstrBot version requirements."
           },
           "install_method": {
             "type": "string"
@@ -7951,6 +8295,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "resource_key": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -7979,6 +8326,45 @@
         },
         "additionalProperties": true
       },
+      "SourceSelectionGroup": {
+        "type": "object",
+        "required": [
+          "kind",
+          "source",
+          "items"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "tool",
+              "skill"
+            ]
+          },
+          "source": {
+            "enum": [
+              "plugin",
+              "mcp",
+              "local",
+              "astrbot"
+            ]
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "PersonaRequest": {
         "type": "object",
         "required": [
@@ -8002,15 +8388,35 @@
             "type": "string"
           },
           "tools": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "skills": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/SourceSelectionGroup"
+                }
+              ]
             }
           },
           "custom_error_message": {
@@ -8094,6 +8500,19 @@
           "rule_key"
         ],
         "properties": {
+          "profile_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Explicit base profile; null follows routing; omitted preserves selection."
+          },
+          "user_alias": {
+            "type": "string",
+            "maxLength": 255
+          },
           "umo": {
             "type": "string"
           },
@@ -8131,57 +8550,11 @@
             "type": "string"
           },
           "rule_key": {
-            "type": "string"
+            "type": "string",
+            "description": "For rule deletion, config_binding clears both profile selection and overrides; config_overrides or omission clears only overrides."
           }
         },
         "additionalProperties": false
-      },
-      "BatchSessionProviderRequest": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/UmoListRequest"
-          },
-          {
-            "type": "object",
-            "required": [
-              "provider_id",
-              "provider_type"
-            ],
-            "properties": {
-              "provider_id": {
-                "type": "string"
-              },
-              "provider_type": {
-                "type": "string",
-                "enum": [
-                  "speech_to_text",
-                  "text_to_speech"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "BatchSessionServiceRequest": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/UmoListRequest"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "session_enabled": {
-                "type": "boolean"
-              },
-              "llm_enabled": {
-                "type": "boolean"
-              },
-              "tts_enabled": {
-                "type": "boolean"
-              }
-            }
-          }
-        ]
       },
       "SessionGroupRequest": {
         "type": "object",

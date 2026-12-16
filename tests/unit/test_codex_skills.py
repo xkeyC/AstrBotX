@@ -15,7 +15,7 @@ from astrbot.core.agent.runners.codex.skills import (
     read_sandbox_skill_file,
 )
 from astrbot.core.provider.entities import ProviderRequest
-from astrbot.core.skills.skill_manager import SkillInfo
+from astrbot.core.skills.skill_manager import SkillInfo, sandbox_skill_directory
 
 
 def _skill(name, description="d", path="x/SKILL.md", **kw):
@@ -69,6 +69,23 @@ async def test_a_sandbox_skill_is_read_from_the_sandbox():
     body = await read_sandbox_skill_file(booter, [_skill("pdf")], "pdf")
 
     assert body == "BODY"
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_skill_is_read_from_its_plugin_folder():
+    # The sandbox sync puts plugin skills under a per-plugin folder.
+    skill = _skill(
+        "ritual", source_type="plugin", plugin_name="demo", plugin_id="demo_plugin"
+    )
+    directory = sandbox_skill_directory("ritual", "demo_plugin")
+    path = f"/workspace/skills/{directory}/SKILL.md"
+    assert ".astrbot-plugin-skills/" in path
+
+    body = await read_sandbox_skill_file(_booter({path: "BODY"}), [skill], "ritual")
+    prompt = build_codex_skills_prompt([skill], in_sandbox=True)
+
+    assert body == "BODY"
+    assert f"(sandbox: {path})" in prompt
 
 
 @pytest.mark.asyncio
@@ -164,7 +181,7 @@ async def test_a_named_sandbox_skill_is_loaded_from_the_sandbox(monkeypatch):
     async def get_booter(context, umo):
         return booter
 
-    import astrbot.core.computer.computer_client as computer_client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as computer_client
 
     monkeypatch.setattr(computer_client, "get_booter", get_booter)
     req = ProviderRequest(prompt="$pdf please")
@@ -196,7 +213,7 @@ async def test_the_tool_reads_from_the_sandbox_with_the_sandbox_runtime(monkeypa
     async def get_booter(context, umo):
         return booter
 
-    import astrbot.core.computer.computer_client as computer_client
+    import astrbot.core.astr_agent_runtime.computer.computer_client as computer_client
 
     monkeypatch.setattr(computer_client, "get_booter", get_booter)
     wrapper = SimpleNamespace(

@@ -16,8 +16,8 @@ from astrbot.core.provider.entities import LLMResponse, TokenUsage, ToolCallsRes
 
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
+from .chat_request import chat_request
 from .openai_source import ProviderOpenAIOfficial
-from .request_retry import retry_provider_request
 
 
 @register_provider_adapter(
@@ -402,6 +402,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             A list of Responses API input items, pruned to the latest compaction
             item when one is present.
         """
+        sanitized_payload: dict[str, Any] = {
+            "messages": [dict(m) if isinstance(m, dict) else m for m in messages]
+        }
+        self._sanitize_assistant_messages(sanitized_payload)
+        messages = sanitized_payload["messages"]
+
         response_input: list[dict] = []
         host = (self.client.base_url.host or "").rstrip(".").lower()
         is_deepseek = (
@@ -656,7 +662,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         Returns:
             The Responses payload and its chat-format source context.
         """
-        context_query = copy.deepcopy(self._ensure_message_to_dicts(contexts))
+        context_query = [dict(m) for m in self._ensure_message_to_dicts(contexts)]
         if prompt is not None:
             context_query.append(
                 await self.assemble_context(
@@ -723,16 +729,23 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         request_model = str(payloads.get("model") or self.get_model())
         extra_body = self._prepare_response_request(payloads, tools)
 
-        response = await retry_provider_request(
+        async with chat_request(
+            self,
             "OpenAI Responses",
+            extra_body.get("model") or payloads.get("model") or self.get_model(),
             lambda: self.client.responses.create(
                 **payloads,
                 stream=False,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
+            conversation_id=conversation_id,
             max_attempts=request_max_retries,
-        )
+        ) as (response, request):
+            request.usage = self._parse_usage(response)
+            if self._field(response, "status") == "failed":
+                request.status = "error"
+
         if not isinstance(response, Response):
             raise TypeError(
                 f"Responses API returned an unexpected type: {type(response)}: "
@@ -770,276 +783,292 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         request_model = str(payloads.get("model") or self.get_model())
         extra_body = self._prepare_response_request(payloads, tools)
 
-        stream = await retry_provider_request(
+        async with chat_request(
+            self,
             "OpenAI Responses",
+            extra_body.get("model") or payloads.get("model") or self.get_model(),
             lambda: self.client.responses.create(
                 **payloads,
                 stream=True,
                 extra_body=extra_body,
                 extra_headers=build_conversation_headers(conversation_id),
             ),
+            streaming=True,
+            conversation_id=conversation_id,
             max_attempts=request_max_retries,
-        )
+        ) as (stream, request):
+            response_id: str | None = None
+            streamed_text: list[str] = []
+            streamed_reasoning: list[str] = []
+            streamed_images: list[Comp.Image] = []
+            tool_calls_by_id: dict[str, dict[str, Any]] = {}
+            tool_call_id_aliases: dict[str, str] = {}
+            tool_call_argument_deltas: dict[str, list[str]] = {}
+            pending_message_boundary = False
+            streaming_commentary = False
+            async for event in stream:
+                event_type = self._field(event, "type", "")
+                event_response = self._field(event, "response")
+                if event_response is not None:
+                    response_id = self._field(event_response, "id", response_id)
+                    if self._field(event_response, "usage") is not None:
+                        request.usage = self._parse_usage(event_response)
 
-        response_id: str | None = None
-        streamed_text: list[str] = []
-        streamed_reasoning: list[str] = []
-        streamed_images: list[Comp.Image] = []
-        tool_calls_by_id: dict[str, dict[str, Any]] = {}
-        tool_call_id_aliases: dict[str, str] = {}
-        tool_call_argument_deltas: dict[str, list[str]] = {}
-        pending_message_boundary = False
-        streaming_commentary = False
-        async for event in stream:
-            event_type = self._field(event, "type", "")
-            event_response = self._field(event, "response")
-            if event_response is not None:
-                response_id = self._field(event_response, "id", response_id)
-
-            if event_type in {"error", "response.error"}:
-                code = self._field(event, "code", "stream_error")
-                message = self._field(event, "message", "Responses stream failed")
-                raise RuntimeError(
-                    f"Responses API stream failed: {code}: {message}. "
-                    f"response_id={response_id}"
-                )
-
-            # Hosted tools (web search, file search, code interpreter, image
-            # generation) run server-side within this response. Their start
-            # separates what the model said before from the reply it writes
-            # afterwards, even for models that do not label message phases.
-            if event_type.endswith("_call.in_progress"):
-                logger.debug("Responses hosted tool running: %s", event_type)
-                pending_message_boundary = True
-                if streamed_text:
-                    # Close the streaming message, like the local tool loop does
-                    # around a tool call, so the reply written after the tool is
-                    # delivered as its own message. The break replaces the inline
-                    # separator, which is only kept for the accumulated text.
-                    pending_message_boundary = False
-                    streamed_text.append(self.MESSAGE_ITEM_SEPARATOR)
-                    yield LLMResponse(
-                        "assistant",
-                        result_chain=MessageChain(chain=[], type="break"),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                continue
-
-            if event_type in {
-                "response.output_text.delta",
-                "response.refusal.delta",
-            }:
-                delta = self._field(event, "delta", "")
-                if delta and streaming_commentary:
-                    # Intermediate updates stay on the reasoning channel so they
-                    # never merge into the reply the user receives.
-                    streamed_reasoning.append(str(delta))
-                    yield LLMResponse(
-                        "assistant",
-                        reasoning_content=str(delta),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                    continue
-                if delta:
-                    # A pending boundary means the model started a new message
-                    # item, e.g. its answer after a hosted tool ran. Emit the
-                    # separator first so both replies stay readable apart.
-                    if pending_message_boundary and streamed_text:
-                        streamed_text.append(self.MESSAGE_ITEM_SEPARATOR)
-                        yield LLMResponse(
-                            "assistant",
-                            result_chain=MessageChain(
-                                chain=[Comp.Plain(self.MESSAGE_ITEM_SEPARATOR)]
-                            ),
-                            is_chunk=True,
-                            id=response_id,
-                        )
-                    pending_message_boundary = False
-                    streamed_text.append(str(delta))
-                    yield LLMResponse(
-                        "assistant",
-                        result_chain=MessageChain(chain=[Comp.Plain(str(delta))]),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                continue
-
-            if event_type in {
-                "response.reasoning_text.delta",
-                "response.reasoning_summary_text.delta",
-            }:
-                delta = self._field(event, "delta", "")
-                if delta:
-                    streamed_reasoning.append(str(delta))
-                    yield LLMResponse(
-                        "assistant",
-                        reasoning_content=str(delta),
-                        is_chunk=True,
-                        id=response_id,
-                    )
-                continue
-
-            if event_type in {
-                "response.output_item.added",
-                "response.output_item.done",
-            }:
-                item = self._field(event, "item")
-                item_type = self._field(item, "type")
-                if item_type == "message":
-                    if event_type == "response.output_item.done":
-                        pending_message_boundary = True
-                        streaming_commentary = False
-                    else:
-                        # Models that label their messages announce the phase
-                        # when the item opens; unlabeled items count as replies.
-                        streaming_commentary = (
-                            self._field(item, "phase") == self.COMMENTARY_PHASE
-                        )
-                elif item_type == "function_call":
-                    arguments = self._field(item, "arguments")
-                    self._merge_response_tool_call(
-                        tool_calls_by_id,
-                        tool_call_id_aliases,
-                        item_id=self._field(item, "id"),
-                        call_id=self._field(item, "call_id"),
-                        name=str(self._field(item, "name", "")),
-                        arguments=(str(arguments) if arguments is not None else None),
-                    )
-                elif (
-                    event_type == "response.output_item.done"
-                    and item_type == "image_generation_call"
-                ):
-                    image = self._image_output_to_component(self._field(item, "result"))
-                    if image:
-                        streamed_images.append(image)
-                continue
-
-            if event_type == "response.function_call_arguments.delta":
-                item_id = self._field(event, "item_id")
-                delta = self._field(event, "delta", "")
-                if item_id and delta:
-                    tool_call_argument_deltas.setdefault(str(item_id), []).append(
-                        str(delta)
-                    )
-                continue
-
-            if event_type == "response.function_call_arguments.done":
-                item_id = self._field(event, "item_id")
-                if item_id:
-                    arguments = self._field(event, "arguments")
-                    if arguments is None:
-                        arguments = "".join(
-                            tool_call_argument_deltas.get(str(item_id), [])
-                        )
-                    self._merge_response_tool_call(
-                        tool_calls_by_id,
-                        tool_call_id_aliases,
-                        item_id=str(item_id),
-                        call_id=None,
-                        name=str(self._field(event, "name", "")),
-                        arguments=str(arguments),
-                    )
-                continue
-
-            if event_type in {
-                "response.completed",
-                "response.incomplete",
-                "response.failed",
-            }:
-                if event_response is None:
-                    raise EmptyModelOutputError(
-                        f"Responses stream terminal event has no response: {event_type}"
-                    )
-                self._collect_response_tool_calls(
-                    event_response,
-                    tool_calls_by_id,
-                    tool_call_id_aliases,
-                )
-                parse_error: EmptyModelOutputError | None = None
-                try:
-                    final_response = await self._parse_response(
-                        event_response,
-                        tools,
-                        request_model=request_model,
-                    )
-                except EmptyModelOutputError as exc:
-                    parse_error = exc
-                    final_response = LLMResponse("assistant", id=response_id)
-                    final_response.raw_completion = event_response
-                    final_response.usage = self._parse_usage(event_response)
-                    final_response.reasoning_signature = self._serialize_replay_state(
-                        event_response,
-                        request_model,
-                    )
-
-                if not final_response.completion_text and streamed_text:
-                    final_response.result_chain = MessageChain().message(
-                        "".join(streamed_text)
-                    )
-                if not final_response.reasoning_content and streamed_reasoning:
-                    final_response.reasoning_content = "".join(streamed_reasoning)
-
-                final_chain = (
-                    final_response.result_chain.chain
-                    if final_response.result_chain is not None
-                    else []
-                )
-                if streamed_images and not any(
-                    isinstance(part, Comp.Image) for part in final_chain
-                ):
-                    if final_response.result_chain is None:
-                        final_response.result_chain = MessageChain()
-                    if not final_response.completion_text:
-                        final_response.result_chain.message("[Image]")
-                    final_response.result_chain.chain.extend(streamed_images)
-
-                if tool_calls_by_id:
-                    final_response.role = "tool"
-                    final_response.tools_call_ids = []
-                    final_response.tools_call_name = []
-                    final_response.tools_call_args = []
-                    for call_id, call in tool_calls_by_id.items():
-                        final_response.tools_call_ids.append(call_id)
-                        final_response.tools_call_name.append(call.get("name", ""))
-                        try:
-                            final_response.tools_call_args.append(
-                                json.loads(call.get("arguments") or "{}")
-                            )
-                        except json.JSONDecodeError:
-                            logger.error(
-                                "Failed to parse Responses API tool arguments: %s",
-                                call.get("arguments"),
-                            )
-                            final_response.tools_call_args.append({})
-
-                has_image = bool(
-                    final_response.result_chain
-                    and any(
-                        isinstance(part, Comp.Image)
-                        for part in final_response.result_chain.chain
-                    )
-                )
-                if (
-                    not (final_response.completion_text or "").strip()
-                    and not (final_response.reasoning_content or "").strip()
-                    and not final_response.tools_call_args
-                    and not has_image
-                ):
-                    if parse_error is not None:
-                        raise parse_error
-                    raise EmptyModelOutputError(
-                        "Responses API stream returned no usable output. "
+                if event_type in {"error", "response.error"}:
+                    code = self._field(event, "code", "stream_error")
+                    message = self._field(event, "message", "Responses stream failed")
+                    raise RuntimeError(
+                        f"Responses API stream failed: {code}: {message}. "
                         f"response_id={response_id}"
                     )
 
-                yield final_response
-                return
+                # Hosted tools (web search, file search, code interpreter, image
+                # generation) run server-side within this response. Their start
+                # separates what the model said before from the reply it writes
+                # afterwards, even for models that do not label message phases.
+                if event_type.endswith("_call.in_progress"):
+                    logger.debug("Responses hosted tool running: %s", event_type)
+                    pending_message_boundary = True
+                    if streamed_text:
+                        # Close the streaming message, like the local tool loop does
+                        # around a tool call, so the reply written after the tool is
+                        # delivered as its own message. The break replaces the inline
+                        # separator, which is only kept for the accumulated text.
+                        pending_message_boundary = False
+                        streamed_text.append(self.MESSAGE_ITEM_SEPARATOR)
+                        yield LLMResponse(
+                            "assistant",
+                            result_chain=MessageChain(chain=[], type="break"),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                    continue
 
-        raise EmptyModelOutputError(
-            f"Responses stream ended without a terminal event. response_id={response_id}"
-        )
+                if event_type in {
+                    "response.output_text.delta",
+                    "response.refusal.delta",
+                }:
+                    delta = self._field(event, "delta", "")
+                    if delta:
+                        request.mark_first_token()
+                    if delta and streaming_commentary:
+                        # Intermediate updates stay on the reasoning channel so they
+                        # never merge into the reply the user receives.
+                        streamed_reasoning.append(str(delta))
+                        yield LLMResponse(
+                            "assistant",
+                            reasoning_content=str(delta),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                        continue
+                    if delta:
+                        # A pending boundary means the model started a new message
+                        # item, e.g. its answer after a hosted tool ran. Emit the
+                        # separator first so both replies stay readable apart.
+                        if pending_message_boundary and streamed_text:
+                            streamed_text.append(self.MESSAGE_ITEM_SEPARATOR)
+                            yield LLMResponse(
+                                "assistant",
+                                result_chain=MessageChain(
+                                    chain=[Comp.Plain(self.MESSAGE_ITEM_SEPARATOR)]
+                                ),
+                                is_chunk=True,
+                                id=response_id,
+                            )
+                        pending_message_boundary = False
+                        streamed_text.append(str(delta))
+                        yield LLMResponse(
+                            "assistant",
+                            result_chain=MessageChain(chain=[Comp.Plain(str(delta))]),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                    continue
+
+                if event_type in {
+                    "response.reasoning_text.delta",
+                    "response.reasoning_summary_text.delta",
+                }:
+                    delta = self._field(event, "delta", "")
+                    if delta:
+                        request.mark_first_token()
+                        streamed_reasoning.append(str(delta))
+                        yield LLMResponse(
+                            "assistant",
+                            reasoning_content=str(delta),
+                            is_chunk=True,
+                            id=response_id,
+                        )
+                    continue
+
+                if event_type in {
+                    "response.output_item.added",
+                    "response.output_item.done",
+                }:
+                    item = self._field(event, "item")
+                    item_type = self._field(item, "type")
+                    if item_type == "message":
+                        if event_type == "response.output_item.done":
+                            pending_message_boundary = True
+                            streaming_commentary = False
+                        else:
+                            # Models that label their messages announce the phase
+                            # when the item opens; unlabeled items count as replies.
+                            streaming_commentary = (
+                                self._field(item, "phase") == self.COMMENTARY_PHASE
+                            )
+                    elif item_type == "function_call":
+                        arguments = self._field(item, "arguments")
+                        self._merge_response_tool_call(
+                            tool_calls_by_id,
+                            tool_call_id_aliases,
+                            item_id=self._field(item, "id"),
+                            call_id=self._field(item, "call_id"),
+                            name=str(self._field(item, "name", "")),
+                            arguments=(
+                                str(arguments) if arguments is not None else None
+                            ),
+                        )
+                    elif (
+                        event_type == "response.output_item.done"
+                        and item_type == "image_generation_call"
+                    ):
+                        image = self._image_output_to_component(
+                            self._field(item, "result")
+                        )
+                        if image:
+                            streamed_images.append(image)
+                    continue
+
+                if event_type == "response.function_call_arguments.delta":
+                    item_id = self._field(event, "item_id")
+                    delta = self._field(event, "delta", "")
+                    if item_id and delta:
+                        tool_call_argument_deltas.setdefault(str(item_id), []).append(
+                            str(delta)
+                        )
+                    continue
+
+                if event_type == "response.function_call_arguments.done":
+                    item_id = self._field(event, "item_id")
+                    if item_id:
+                        arguments = self._field(event, "arguments")
+                        if arguments is None:
+                            arguments = "".join(
+                                tool_call_argument_deltas.get(str(item_id), [])
+                            )
+                        self._merge_response_tool_call(
+                            tool_calls_by_id,
+                            tool_call_id_aliases,
+                            item_id=str(item_id),
+                            call_id=None,
+                            name=str(self._field(event, "name", "")),
+                            arguments=str(arguments),
+                        )
+                    continue
+
+                if event_type in {
+                    "response.completed",
+                    "response.incomplete",
+                    "response.failed",
+                }:
+                    if event_response is None:
+                        raise EmptyModelOutputError(
+                            f"Responses stream terminal event has no response: {event_type}"
+                        )
+                    if event_type == "response.failed":
+                        request.status = "error"
+                    self._collect_response_tool_calls(
+                        event_response,
+                        tool_calls_by_id,
+                        tool_call_id_aliases,
+                    )
+                    parse_error: EmptyModelOutputError | None = None
+                    try:
+                        final_response = await self._parse_response(
+                            event_response,
+                            tools,
+                            request_model=request_model,
+                        )
+                    except EmptyModelOutputError as exc:
+                        parse_error = exc
+                        final_response = LLMResponse("assistant", id=response_id)
+                        final_response.raw_completion = event_response
+                        final_response.usage = self._parse_usage(event_response)
+                        final_response.reasoning_signature = (
+                            self._serialize_replay_state(
+                                event_response,
+                                request_model,
+                            )
+                        )
+
+                    if not final_response.completion_text and streamed_text:
+                        final_response.result_chain = MessageChain().message(
+                            "".join(streamed_text)
+                        )
+                    if not final_response.reasoning_content and streamed_reasoning:
+                        final_response.reasoning_content = "".join(streamed_reasoning)
+
+                    final_chain = (
+                        final_response.result_chain.chain
+                        if final_response.result_chain is not None
+                        else []
+                    )
+                    if streamed_images and not any(
+                        isinstance(part, Comp.Image) for part in final_chain
+                    ):
+                        if final_response.result_chain is None:
+                            final_response.result_chain = MessageChain()
+                        if not final_response.completion_text:
+                            final_response.result_chain.message("[Image]")
+                        final_response.result_chain.chain.extend(streamed_images)
+
+                    if tool_calls_by_id:
+                        final_response.role = "tool"
+                        final_response.tools_call_ids = []
+                        final_response.tools_call_name = []
+                        final_response.tools_call_args = []
+                        for call_id, call in tool_calls_by_id.items():
+                            final_response.tools_call_ids.append(call_id)
+                            final_response.tools_call_name.append(call.get("name", ""))
+                            try:
+                                final_response.tools_call_args.append(
+                                    json.loads(call.get("arguments") or "{}")
+                                )
+                            except json.JSONDecodeError:
+                                logger.error(
+                                    "Failed to parse Responses API tool arguments: %s",
+                                    call.get("arguments"),
+                                )
+                                final_response.tools_call_args.append({})
+
+                    has_image = bool(
+                        final_response.result_chain
+                        and any(
+                            isinstance(part, Comp.Image)
+                            for part in final_response.result_chain.chain
+                        )
+                    )
+                    if (
+                        not (final_response.completion_text or "").strip()
+                        and not (final_response.reasoning_content or "").strip()
+                        and not final_response.tools_call_args
+                        and not has_image
+                    ):
+                        if parse_error is not None:
+                            raise parse_error
+                        raise EmptyModelOutputError(
+                            "Responses API stream returned no usable output. "
+                            f"response_id={response_id}"
+                        )
+
+                    yield final_response
+                    return
+
+            raise EmptyModelOutputError(
+                f"Responses stream ended without a terminal event. response_id={response_id}"
+            )
 
     def _collect_response_tool_calls(
         self,

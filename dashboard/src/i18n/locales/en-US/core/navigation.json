@@ -1,5 +1,5 @@
 {
-  "welcome": "Welcome",
+  "welcome": "Overview",
   "dashboard": "Dashboard",
   "platforms": "Platforms",
   "providers": "Providers",
@@ -17,6 +17,7 @@
   "toolUse": "MCP Tools",
   "config": "Config",
   "chat": "Chat",
+  "backToNavigation": "Back to navigation",
   "botMode": "Bot",
   "options": "Options",
   "cron": "Future Tasks",

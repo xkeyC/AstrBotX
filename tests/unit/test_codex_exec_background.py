@@ -9,8 +9,8 @@ import asyncio
 
 import pytest
 
-from astrbot.core.tools.computer_tools import codex_exec
-from astrbot.core.tools.computer_tools.codex_exec import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools import codex_exec
+from astrbot.core.astr_agent_runtime.tools.computer_tools.codex_exec import (
     DEFAULT_MAX_LIVE_SESSIONS,
     SandboxSession,
     SandboxSessions,

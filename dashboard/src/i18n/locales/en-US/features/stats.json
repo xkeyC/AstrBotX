@@ -64,7 +64,7 @@
     "avgDuration": "Average Response Time",
     "avgTpm": "Average Output TPM",
     "successRate": "Success Rate",
-    "cacheHitRate": "Cache hit rate"
+    "avgCacheHitRate": "Average Cache Hit Rate"
   },
   "modelRanking": {
     "title": "Model Usage Ranking"

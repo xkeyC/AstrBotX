@@ -61,7 +61,12 @@ async def test_the_preprocess_stage_reacts_on_aiocqhttp():
     }
     stage.platform_settings = {}
     stage.stt_settings = {"enable": False}
+    # Speech-to-text is read per session from the session's configuration.
+    stage.plugin_manager = SimpleNamespace(
+        context=SimpleNamespace(get_config=lambda **_: {})
+    )
     event = SimpleNamespace(
+        unified_msg_origin="aiocqhttp:GroupMessage:1",
         get_platform_name=lambda: "aiocqhttp",
         is_at_or_wake_command=True,
         react=AsyncMock(),

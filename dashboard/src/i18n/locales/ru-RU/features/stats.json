@@ -64,7 +64,7 @@
     "avgDuration": "Среднее время ответа",
     "avgTpm": "Средний Output TPM",
     "successRate": "Доля успешных вызовов",
-    "cacheHitRate": "Доля попаданий в кэш"
+    "avgCacheHitRate": "Средняя доля попаданий в кеш"
   },
   "modelRanking": {
     "title": "Рейтинг использования моделей"

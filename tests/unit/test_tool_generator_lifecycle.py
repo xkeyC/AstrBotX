@@ -12,7 +12,10 @@ from astrbot.core.agent.runners.tool_loop_agent_runner import (
     _ToolExecutionInterrupted,
 )
 from astrbot.core.agent.tool import FunctionTool
-from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor, call_local_llm_tool
+from astrbot.core.astr_agent_runtime.tool_executor import (
+    FunctionToolExecutor,
+    call_local_llm_tool,
+)
 
 
 @pytest.mark.asyncio
@@ -281,11 +284,12 @@ async def test_background_real_generator_cancel_closes_before_return(monkeypatch
             await asyncio.sleep(0)
             closed.append("closed")
 
-    async def wake(**kwargs):
+    async def wake(*args, **kwargs):
         wakeups.append(kwargs)
 
+    # Fork: background results go to the Codex wake, not wake_main_agent.
     monkeypatch.setattr(
-        FunctionToolExecutor, "_wake_main_agent_for_background_result", wake
+        "astrbot.core.agent.runners.codex.wake.run_codex_background_wake", wake
     )
     context = ContextWrapper(context=SimpleNamespace(event=SimpleNamespace()))
     tool = FunctionTool(

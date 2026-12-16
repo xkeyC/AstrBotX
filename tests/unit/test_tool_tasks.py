@@ -8,9 +8,9 @@ import pytest
 
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.tool import FunctionTool
-from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
-from astrbot.core.tools import tool_tasks
-from astrbot.core.tools.tool_tasks import ToolTaskTool
+from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+from astrbot.core.astr_agent_runtime.tools import tool_tasks
+from astrbot.core.astr_agent_runtime.tools.tool_tasks import ToolTaskTool
 
 
 class _Event:
@@ -245,7 +245,7 @@ async def test_waits_stay_under_a_small_timeout():
 @pytest.mark.asyncio
 async def test_a_step_finishing_at_the_timeout_is_not_lost(monkeypatch):
     """The result queued as the timeout fires is delivered, not handed over."""
-    import astrbot.core.astr_agent_tool_exec as exec_mod
+    import astrbot.core.astr_agent_runtime.tool_executor as exec_mod
 
     async def handler(event):
         return "made it"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
+from astrbot.core.resource_settings import without_sandbox_skill_selections
 from astrbot.core.sentinels import NOT_GIVEN
 
 
@@ -274,14 +275,13 @@ class PersonaService:
 
     @staticmethod
     def serialize_persona(persona, empty_lists_for_tools: bool = False) -> dict:
+        skills = without_sandbox_skill_selections(persona.skills)
         return {
             "persona_id": persona.persona_id,
             "system_prompt": persona.system_prompt,
             "begin_dialogs": persona.begin_dialogs or [],
             "tools": (persona.tools or []) if empty_lists_for_tools else persona.tools,
-            "skills": (persona.skills or [])
-            if empty_lists_for_tools
-            else persona.skills,
+            "skills": (skills or []) if empty_lists_for_tools else skills,
             "custom_error_message": persona.custom_error_message,
             "voice_prompt": persona.voice_prompt,
             "folder_id": persona.folder_id,
@@ -333,4 +333,8 @@ class PersonaService:
 
     @staticmethod
     def _payload(data: object) -> dict:
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        if "skills" in data:
+            return {**data, "skills": without_sandbox_skill_selections(data["skills"])}
+        return data

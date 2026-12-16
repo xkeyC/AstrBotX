@@ -1,10 +1,11 @@
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.astrbot_config_mgr import AstrBotConfigManager
+from astrbot.core.config.runtime import current_message_config
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.po import Persona, PersonaFolder, Personality
 from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.sentinels import NOT_GIVEN
+from astrbot.core.session_overrides import PERSONA_PATHS, get_overrides
 
 SYSTEM_DEFAULT_PERSONA_ID = "default"
 """Reserved persona id for the built-in system default persona.
@@ -125,67 +126,69 @@ class PersonaManager:
         self,
         *,
         umo: str | MessageSession,
-        conversation_persona_id: str | None,
         platform_name: str,
-        provider_settings: dict | None = None,
         selected_persona_id: str | None = None,
-    ) -> tuple[str | None, Personality | None, str | None, bool]:
-        """解析当前会话最终生效的人格。
+    ) -> tuple[str | None, Personality | None, bool]:
+        """Resolve the persona from the effective session configuration.
+
+        Args:
+            umo: Session whose effective configuration selects the persona.
+            platform_name: Platform name used for the WebChat default prompt.
+            selected_persona_id: Fork: the persona a plugin chose for this
+                event; a persona set for the session still wins.
 
         Returns:
             tuple:
                 - selected persona_id
                 - selected persona object
-                - force applied persona_id from session rule
                 - whether use webchat special default persona
         """
-        session_service_config = (
-            await sp.get_async(
-                scope="umo",
-                scope_id=str(umo),
-                key="session_service_config",
-                default={},
+        scope = current_message_config.get()
+        if (
+            scope is not None
+            and scope.active
+            and scope.umo == str(umo)
+            and scope.context.plugin_manager.context.astrbot_config_mgr is self.acm
+        ):
+            overrides = scope.override_paths
+        else:
+            overrides = await get_overrides(str(umo))
+        cfg = self.acm.get_conf(umo)
+        agent_runner = cfg.get("agent_runner", {})
+        runner_config = agent_runner.get("config", {})
+        configured_persona_id = (
+            runner_config.get("persona", {}).get(
+                "persona_id", SYSTEM_DEFAULT_PERSONA_ID
             )
-            or {}
+            if agent_runner.get("runner_type") == "local"
+            # An empty choice (the picker confirmed with nothing selected) is
+            # the default persona, as in the migration.
+            else runner_config.get("persona_id") or SYSTEM_DEFAULT_PERSONA_ID
         )
-
-        force_applied_persona_id = session_service_config.get("persona_id")
-        persona_id = force_applied_persona_id or selected_persona_id
-
-        if not persona_id:
-            persona_id = conversation_persona_id
-            if persona_id == "[%None]":
-                pass
-            elif persona_id is None:
-                cfg = self.acm.get_conf(umo)
-                agent_runner = cfg.get("agent_runner", {})
-                runner_config = agent_runner.get("config", {})
-                persona_id = (
-                    runner_config.get("persona", {}).get(
-                        "persona_id", SYSTEM_DEFAULT_PERSONA_ID
-                    )
-                    if agent_runner.get("runner_type") == "local"
-                    # An empty choice (the picker confirmed with nothing
-                    # selected) is the default persona, as in the migration.
-                    else runner_config.get("persona_id") or SYSTEM_DEFAULT_PERSONA_ID
-                )
+        session_persona_set = any(path in overrides for path in PERSONA_PATHS)
+        # Fork precedence: the session's persona, then the event's (a plugin
+        # choice), then the profile's.
+        force_applied_persona_id = (
+            configured_persona_id if session_persona_set else None
+        )
+        persona_id = force_applied_persona_id or (
+            selected_persona_id or configured_persona_id
+        )
 
         persona = next(
             (item for item in self.personas_v3 if item["name"] == persona_id),
             None,
         )
         is_implicit_system_default = (
-            force_applied_persona_id is None
-            and conversation_persona_id is None
+            not session_persona_set
+            and not selected_persona_id
             and persona_id == SYSTEM_DEFAULT_PERSONA_ID
         )
         logger.debug(
-            "[persona] resolve_selected_persona: umo=%s conversation_persona_id=%r "
-            "force_applied=%r -> persona_id=%r matched_persona=%r "
+            "[persona] resolve_selected_persona: umo=%s -> persona_id=%r "
+            "matched_persona=%r "
             "implicit_system_default=%s",
             umo,
-            conversation_persona_id,
-            force_applied_persona_id,
             persona_id,
             persona["name"] if persona else None,
             is_implicit_system_default,
@@ -201,12 +204,7 @@ class PersonaManager:
             persona_id = "_chatui_default_"
             use_webchat_special_default = True
 
-        return (
-            persona_id,
-            persona,
-            force_applied_persona_id,
-            use_webchat_special_default,
-        )
+        return persona_id, persona, use_webchat_special_default
 
     async def delete_persona(self, persona_id: str) -> None:
         """删除指定 persona"""
@@ -223,8 +221,8 @@ class PersonaManager:
         persona_id: str,
         system_prompt: str | None = None,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None | object = NOT_GIVEN,
-        skills: list[str] | None | object = NOT_GIVEN,
+        tools: list[str | dict] | None | object = NOT_GIVEN,
+        skills: list[str | dict] | None | object = NOT_GIVEN,
         custom_error_message: str | None | object = NOT_GIVEN,
         voice_prompt: str | None | object = NOT_GIVEN,
     ):
@@ -404,8 +402,8 @@ class PersonaManager:
         persona_id: str,
         system_prompt: str,
         begin_dialogs: list[str] | None = None,
-        tools: list[str] | None = None,
-        skills: list[str] | None = None,
+        tools: list[str | dict] | None = None,
+        skills: list[str | dict] | None = None,
         custom_error_message: str | None = None,
         voice_prompt: str | None = None,
         folder_id: str | None = None,

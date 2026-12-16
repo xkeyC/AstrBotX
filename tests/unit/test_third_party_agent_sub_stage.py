@@ -111,7 +111,9 @@ async def test_codex_runner_receives_inline_profile_config(
     assert runner.reset.await_args.kwargs["provider_config"] is inline_config
     assert runner_factory_calls == [True]
     registry.register_agent_stop_callback.assert_called_once()
-    registry.unregister_agent_stop_callback.assert_called_once_with(event)
+    registry.unregister_agent_stop_callback.assert_called_once_with(
+        event, runner.request_stop
+    )
 
 
 class _StatsRunner:

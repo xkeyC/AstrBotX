@@ -47,18 +47,6 @@ from .icetcp import IceTcpRelay, replace_candidates, tcp_candidates
 from .record import VoiceRecord, voice_conversation
 
 VOICE_THREAD_KEY = "voice_thread"
-# Voices of realtime v1/v3, which subscription (WebRTC) sessions use.
-REALTIME_VOICES = (
-    "juniper",
-    "maple",
-    "spruce",
-    "ember",
-    "vale",
-    "breeze",
-    "arbor",
-    "sol",
-    "cove",
-)
 # Overrides of the thread carrying a realtime conversation, on top of the
 # runner's engine config. It runs no turns: handoffs go to the paired chat.
 VOICE_THREAD_CONFIG = {
@@ -670,8 +658,6 @@ class VoiceSession:
         }
         self._context_given = self._context
         settings = realtime_voice_config()
-        if voice := str(settings["voice"]).strip():
-            request["voice"] = voice
         if model := str(settings["model"]).strip():
             request["model"] = model
         answer: asyncio.Future[str] = asyncio.get_running_loop().create_future()

@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from inspect import signature
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -16,7 +17,6 @@ from astrbot.dashboard.api.chat import (
 )
 from astrbot.dashboard.services.chat_service import (
     ChatService,
-    ChatServiceError,
 )
 
 
@@ -30,7 +30,7 @@ class FakeHistory:
         self.sender_id = "bot"
         self.sender_name = "bot"
         self.content = content
-        self.llm_checkpoint_id = "checkpoint"
+        self.turn_id = "turn-1"
         self.created_at = datetime.now(timezone.utc)
         self.updated_at = self.created_at
 
@@ -42,7 +42,7 @@ class FakeHistory:
             "sender_id": self.sender_id,
             "sender_name": self.sender_name,
             "content": deepcopy(self.content),
-            "llm_checkpoint_id": self.llm_checkpoint_id,
+            "turn_id": self.turn_id,
         }
 
 
@@ -53,7 +53,12 @@ def test_v1_history_routes_keep_legacy_default_page_size():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("page", "total", "has_row", "has_more"),
-    [(1, 0, False, False), (2, 3, True, True), (3, 3, True, False), (4, 3, False, False)],
+    [
+        (1, 0, False, False),
+        (2, 3, True, True),
+        (3, 3, True, False),
+        (4, 3, False, False),
+    ],
 )
 async def test_get_session_returns_complete_content_and_pagination_metadata(
     page, total, has_row, has_more
@@ -65,7 +70,12 @@ async def test_get_session_returns_complete_content_and_pagination_metadata(
             {
                 "type": "tool_call",
                 "tool_calls": [
-                    {"id": "tool-1", "name": "search", "arguments": {"q": "x"}, "result": "full tool result"}
+                    {
+                        "id": "tool-1",
+                        "name": "search",
+                        "arguments": {"q": "x"},
+                        "result": "full tool result",
+                    }
                 ],
             },
             {"type": "plain", "text": "intermediate answer"},
@@ -112,6 +122,9 @@ async def test_get_session_returns_complete_content_and_pagination_metadata(
 
     service = object.__new__(ChatService)
     service.db = Database()
+    service.conv_mgr = SimpleNamespace(
+        get_curr_conversation_id=AsyncMock(return_value=None)
+    )
     service.platform_history_mgr = Manager()
     service.running_convs = {}
     service.get_active_chat_runs = lambda _username, _session_id: []

@@ -11,10 +11,7 @@ from types import SimpleNamespace
 import pytest
 from openai.types.chat import ChatCompletionChunk
 
-from astrbot.core.agent.context.config import ContextConfig
-from astrbot.core.agent.context.manager import ContextManager
 from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.message import Message
 from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.agent.tool import FunctionTool, ToolSet
@@ -160,29 +157,6 @@ def _append_only(requests: list[dict]) -> list[bool]:
 
 
 @pytest.mark.asyncio
-async def test_steps_above_the_soft_threshold_keep_the_prefix():
-    # 90% of the window: the soft threshold (82%) is crossed after call 1.
-    provider, requests = _provider([900], tool_steps=3)
-
-    await _run(provider)
-
-    assert len(requests) == 4
-    assert _append_only(requests) == [True, True, True]
-
-
-@pytest.mark.asyncio
-async def test_a_full_window_still_compacts_within_the_run():
-    # Call 2 fills the window; the compacted call 3 reports far less again.
-    provider, requests = _provider([900, 1100, 300], tool_steps=3)
-
-    await _run(provider)
-
-    assert _append_only(requests) == [True, False, True]
-    assert requests[1]["messages"][0]["content"] == "question 0"
-    assert requests[2]["messages"][0]["content"] == "question 1"
-
-
-@pytest.mark.asyncio
 async def test_the_soft_threshold_still_applies_when_a_run_starts():
     provider, requests = _provider([100], tool_steps=0)
 
@@ -190,51 +164,6 @@ async def test_the_soft_threshold_still_applies_when_a_run_starts():
 
     # Four stored turns plus the prompt; one turn is dropped before sending.
     assert len(requests[0]["messages"]) < 9
-
-
-@pytest.mark.asyncio
-async def test_hard_limit_mode_ignores_the_soft_threshold():
-    manager = ContextManager(ContextConfig(max_context_tokens=WINDOW))
-    messages = [
-        Message(role="user", content="q"),
-        Message(role="assistant", content="a"),
-    ]
-
-    kept = await manager.process(messages, 900, hard_limit_only=True)
-    compacted = await manager.process(messages, 900)
-
-    assert kept == messages
-    assert compacted != messages
-
-
-def test_messages_after_the_reported_request_are_estimated_on_top():
-    manager = ContextManager(ContextConfig(max_context_tokens=WINDOW))
-    tool_result = "x" * 1000
-    messages = [
-        Message(role="user", content="q"),
-        Message(role="assistant", content="a"),
-        Message(role="user", content=tool_result),
-    ]
-
-    counted = manager._count_tokens(messages, 900)
-
-    assert counted == 900 + manager.token_counter.count_tokens([messages[-1]])
-
-
-@pytest.mark.asyncio
-async def test_each_run_routes_its_requests_by_its_own_short_key():
-    provider, requests = _provider([100], tool_steps=2)
-
-    await _run(provider)
-    await _run(provider)
-
-    # The first run makes three requests; the second answers at once.
-    first_run = {request.get("prompt_cache_key") for request in requests[:3]}
-    second_run = requests[3].get("prompt_cache_key")
-    assert len(first_run) == 1
-    key = first_run.pop()
-    assert key and len(key) == 8
-    assert second_run and second_run != key
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,6 @@
 import pytest
 
-from astrbot.core.tools.computer_tools.apply_patch import (
+from astrbot.core.astr_agent_runtime.tools.computer_tools.apply_patch import (
     PatchError,
     apply_hunks,
     parse_patch,

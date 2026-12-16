@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 import uuid
 import wave
@@ -14,21 +15,20 @@ import jwt
 from starlette.websockets import WebSocketDisconnect
 
 from astrbot import logger
+from astrbot.core import sp
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
     build_webchat_message_parts,
     create_attachment_part_from_existing_file,
-    strip_message_parts_path_fields,
-    webchat_message_parts_have_content,
 )
 from astrbot.core.platform.sources.webchat.request_flags import (
     resolve_webchat_request_flags,
 )
 from astrbot.core.platform.sources.webchat.webchat_queue_mgr import webchat_queue_mgr
 from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_temp_path
-from astrbot.core.utils.datetime_utils import generate_timestamp_id, to_utc_isoformat
+from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from astrbot.dashboard.services.chat_service import (
-    BotMessageAccumulator,
+    ChatService,
     build_bot_history_content,
 )
 
@@ -123,8 +123,10 @@ class LiveChatService:
         self,
         db: Any,
         core_lifecycle: AstrBotCoreLifecycle,
+        chat_service: ChatService,
     ) -> None:
         self.db = db
+        self.chat_service = chat_service
         self.core_lifecycle = core_lifecycle
         self.config = core_lifecycle.astrbot_config
         self.plugin_manager = core_lifecycle.plugin_manager
@@ -144,11 +146,17 @@ class LiveChatService:
         jwt_secret = jwt_secret or self.config["dashboard"].get("jwt_secret")
         try:
             payload = jwt.decode(token, jwt_secret, algorithms=["HS256"])
-            return payload["username"]
         except jwt.ExpiredSignatureError as exc:
             raise LiveChatAuthError("Token expired") from exc
         except jwt.InvalidTokenError as exc:
             raise LiveChatAuthError("Invalid token") from exc
+
+        if "token_type" in payload:
+            raise LiveChatAuthError("Invalid token")
+        username = payload.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise LiveChatAuthError("Invalid token")
+        return username
 
     def create_session(self, username: str) -> LiveChatSession:
         session_id = f"webchat_live!{username}!{uuid.uuid4()}"
@@ -277,16 +285,75 @@ class LiveChatService:
             display_name=display_name,
         )
 
+    @staticmethod
+    def extract_web_search_refs(accumulated_text: str, accumulated_parts: list) -> dict:
+        supported = [
+            "web_search_baidu",
+            "web_search_tavily",
+            "web_search_bocha",
+            "web_search_brave",
+            "web_search_deepseek",
+            "web_search_serpapi",
+            "news_search_serpapi",
+            "image_search_serpapi",
+            "finance_search_serpapi",
+            "scholar_search_serpapi",
+        ]
+        web_search_results = {}
+        tool_call_parts = [
+            p
+            for p in accumulated_parts
+            if p.get("type") == "tool_call" and p.get("tool_calls")
+        ]
+
+        for part in tool_call_parts:
+            for tool_call in part["tool_calls"]:
+                if tool_call.get("name") not in supported or not tool_call.get(
+                    "result"
+                ):
+                    continue
+                try:
+                    result_data = json.loads(tool_call["result"])
+                    for item in result_data.get("results", []):
+                        if idx := item.get("index"):
+                            web_search_results[idx] = {
+                                "url": item.get("url"),
+                                "title": item.get("title"),
+                                "snippet": item.get("snippet"),
+                            }
+                except (json.JSONDecodeError, KeyError):
+                    pass
+
+        if not web_search_results:
+            return {}
+
+        ref_indices = {
+            match.strip() for match in re.findall(r"<ref>(.*?)</ref>", accumulated_text)
+        }
+
+        used_refs = []
+        for ref_index in ref_indices:
+            if ref_index not in web_search_results:
+                continue
+            payload = {"index": ref_index, **web_search_results[ref_index]}
+            if favicon := sp.temporary_cache.get("_ws_favicon", {}).get(payload["url"]):
+                payload["favicon"] = favicon
+            used_refs.append(payload)
+
+        return {"used": used_refs} if used_refs else {}
+
     async def save_bot_message(
         self,
         webchat_conv_id: str,
         message_parts: list[dict],
         agent_stats: dict,
-        llm_checkpoint_id: str | None = None,
+        refs: dict,
+        turn_id: str | None = None,
     ):
         new_his = build_bot_history_content(
             message_parts,
             agent_stats=agent_stats,
+            refs=refs,
         )
 
         return await self.platform_history_mgr.insert(
@@ -295,7 +362,7 @@ class LiveChatService:
             content=new_his,
             sender_id="bot",
             sender_name="bot",
-            llm_checkpoint_id=llm_checkpoint_id,
+            turn_id=turn_id,
         )
 
     async def send_chat_payload(
@@ -459,14 +526,6 @@ class LiveChatService:
 
         payload = message.get("message")
         session_id = message.get("session_id") or session.session_id
-        selected_provider = message.get("selected_provider")
-        selected_model = message.get("selected_model")
-        selected_stt_provider = message.get("selected_stt_provider")
-        selected_tts_provider = message.get("selected_tts_provider")
-        persona_prompt = message.get("persona_prompt")
-        show_reasoning = message.get("show_reasoning")
-        flags = resolve_webchat_request_flags(message)
-
         if not isinstance(payload, list):
             await self.send_chat_payload(
                 session,
@@ -481,257 +540,62 @@ class LiveChatService:
             )
             return
 
-        message_parts = await self.build_chat_message_parts(payload)
-        has_content = webchat_message_parts_have_content(message_parts)
-        if not has_content:
-            await self.send_chat_payload(
-                session,
-                {
-                    "ct": "chat",
-                    "t": "error",
-                    "data": "Message content is empty",
-                    "code": "INVALID_MESSAGE_FORMAT",
-                    **request_metadata,
-                },
-                send_json,
-            )
-            return
-
-        await self.ensure_chat_subscription(session, session_id, send_json)
-
-        back_queue = webchat_queue_mgr.get_or_create_back_queue(message_id, session_id)
-        llm_checkpoint_id = str(uuid.uuid4())
-
-        pending_bot_message_flusher = None
+        stream = None
         try:
-            chat_queue = webchat_queue_mgr.get_or_create_queue(session_id)
-            await chat_queue.put(
-                (
-                    session.username,
-                    session_id,
-                    {
-                        "message": message_parts,
-                        "selected_provider": selected_provider,
-                        "selected_model": selected_model,
-                        "selected_stt_provider": selected_stt_provider,
-                        "selected_tts_provider": selected_tts_provider,
-                        "persona_prompt": persona_prompt,
-                        "show_reasoning": show_reasoning,
-                        "flags": flags,
-                        "locale": message.get("locale"),
-                        "message_id": message_id,
-                        "llm_checkpoint_id": llm_checkpoint_id,
-                    },
-                ),
-            )
-
-            message_parts_for_storage = strip_message_parts_path_fields(message_parts)
-            saved_user_record = await self.platform_history_mgr.insert(
-                platform_id="webchat",
-                user_id=session_id,
-                content={"type": "user", "message": message_parts_for_storage},
-                sender_id=session.username,
-                sender_name=session.username,
-                llm_checkpoint_id=llm_checkpoint_id,
-            )
-            await self.send_chat_payload(
-                session,
+            await self.ensure_chat_subscription(session, session_id, send_json)
+            stream = await self.chat_service.build_chat_stream(
+                session.username,
                 {
-                    "ct": "chat",
-                    "type": "user_message_saved",
-                    "data": {
-                        "id": saved_user_record.id,
-                        "created_at": to_utc_isoformat(saved_user_record.created_at),
-                        "llm_checkpoint_id": llm_checkpoint_id,
+                    "session_id": session_id,
+                    "message": payload,
+                    "flags": resolve_webchat_request_flags(message),
+                    **{
+                        key: message.get(key)
+                        for key in (
+                            "selected_provider",
+                            "selected_model",
+                            "selected_stt_provider",
+                            "selected_tts_provider",
+                            "persona_prompt",
+                            "show_reasoning",
+                            "locale",
+                        )
                     },
-                    **request_metadata,
                 },
-                send_json,
             )
-
-            message_accumulator = BotMessageAccumulator()
-            agent_stats = {}
-
-            async def flush_pending_bot_message():
-                nonlocal message_accumulator, agent_stats
-                if not (message_accumulator.has_content() or agent_stats):
-                    return None
-
-                message_parts_to_save = message_accumulator.build_message_parts(
-                    include_pending_tool_calls=True
-                )
-                saved_record = await self.save_bot_message(
-                    session_id,
-                    message_parts_to_save,
-                    agent_stats,
-                    llm_checkpoint_id,
-                )
-                message_accumulator = BotMessageAccumulator()
-                agent_stats = {}
-                return saved_record
-
-            pending_bot_message_flusher = flush_pending_bot_message
-
-            async def send_attachment_saved_event(part: dict | None) -> None:
-                if not part or not part.get("attachment_id") or not part.get("type"):
-                    return
-
+            # The shared run owns persistence; this task only forwards its stream.
+            async for event in stream:
+                if message_id in session.interrupted_chat_requests:
+                    break
+                if not event.startswith("data: "):
+                    continue
+                outgoing = json.loads(event.removeprefix("data: "))
+                if outgoing.get("type") == "session_id":
+                    continue
                 await self.send_chat_payload(
                     session,
-                    {
-                        "ct": "chat",
-                        "type": "attachment_saved",
-                        "data": {
-                            "id": part["attachment_id"],
-                            "type": part["type"],
-                        },
-                        **request_metadata,
-                    },
+                    {**outgoing, "ct": "chat", "message_id": message_id},
                     send_json,
                 )
-
-            while True:
-                if message_id in session.interrupted_chat_requests:
-                    session.interrupted_chat_requests.discard(message_id)
-                    await flush_pending_bot_message()
-                    break
-
-                try:
-                    result = await asyncio.wait_for(back_queue.get(), timeout=1)
-                except asyncio.TimeoutError:
-                    continue
-
-                if not result:
-                    continue
-                if result.get("message_id") and result.get("message_id") != message_id:
-                    continue
-
-                result_text = result.get("data", "")
-                result_type = result.get("type")
-                streaming = result.get("streaming", False)
-                chain_type = result.get("chain_type")
-                if chain_type == "agent_stats":
-                    try:
-                        parsed_agent_stats = json.loads(result_text)
-                        agent_stats = parsed_agent_stats
-                        await self.send_chat_payload(
-                            session,
-                            {
-                                "ct": "chat",
-                                "type": "agent_stats",
-                                "data": parsed_agent_stats,
-                                **request_metadata,
-                            },
-                            send_json,
-                        )
-                    except Exception:
-                        pass
-                    continue
-
-                outgoing = {"ct": "chat", **result}
-                await self.send_chat_payload(session, outgoing, send_json)
-
-                if result_type == "plain":
-                    message_accumulator.add_plain(
-                        result_text,
-                        chain_type=chain_type,
-                        streaming=streaming,
-                    )
-                elif result_type == "image":
-                    filename = str(result_text).replace("[IMAGE]", "")
-                    part = await self.create_attachment_from_file(filename, "image")
-                    message_accumulator.add_part(part)
-                    await send_attachment_saved_event(part)
-                elif result_type == "record":
-                    filename = str(result_text).replace("[RECORD]", "")
-                    part = await self.create_attachment_from_file(filename, "record")
-                    message_accumulator.add_part(part)
-                    await send_attachment_saved_event(part)
-                elif result_type == "file":
-                    filename = str(result_text).replace("[FILE]", "", 1)
-                    display_name = None
-                    if "|" in filename:
-                        filename, display_name = filename.split("|", 1)
-                    part = await self.create_attachment_from_file(
-                        filename,
-                        "file",
-                        display_name=display_name,
-                    )
-                    message_accumulator.add_part(part)
-                    await send_attachment_saved_event(part)
-                elif result_type == "video":
-                    filename = str(result_text).replace("[VIDEO]", "", 1)
-                    display_name = None
-                    if "|" in filename:
-                        filename, display_name = filename.split("|", 1)
-                    part = await self.create_attachment_from_file(
-                        filename,
-                        "video",
-                        display_name=display_name,
-                    )
-                    message_accumulator.add_part(part)
-                    await send_attachment_saved_event(part)
-                elif result_type == "actionrow" and isinstance(result_text, dict):
-                    message_accumulator.add_part({"type": "actionrow", **result_text})
-
-                should_save = False
-                if result_type == "end":
-                    should_save = bool(message_accumulator.has_content() or agent_stats)
-                elif (streaming and result_type == "complete") or not streaming:
-                    if chain_type not in (
-                        "tool_call",
-                        "tool_call_result",
-                        "agent_stats",
-                    ):
-                        should_save = True
-
-                if should_save:
-                    saved_record = await flush_pending_bot_message()
-                    if saved_record:
-                        await self.send_chat_payload(
-                            session,
-                            {
-                                "ct": "chat",
-                                "type": "message_saved",
-                                "data": {
-                                    "id": saved_record.id,
-                                    "created_at": to_utc_isoformat(
-                                        saved_record.created_at
-                                    ),
-                                    "llm_checkpoint_id": llm_checkpoint_id,
-                                },
-                                **request_metadata,
-                            },
-                            send_json,
-                        )
-
-                if result_type == "end":
-                    break
-
+        except WebSocketDisconnect:
+            pass
         except Exception as exc:
-            logger.error(f"[Live Chat] 处理 chat 消息失败: {exc}", exc_info=True)
+            logger.error(f"[Live Chat] Chat subscription failed: {exc}", exc_info=True)
             await self.send_chat_payload(
                 session,
                 {
                     "ct": "chat",
                     "t": "error",
-                    "data": f"处理失败: {str(exc)}",
+                    "data": f"Chat processing failed: {exc}",
                     "code": "PROCESSING_ERROR",
                     **request_metadata,
                 },
                 send_json,
             )
         finally:
-            try:
-                if pending_bot_message_flusher is not None:
-                    await pending_bot_message_flusher()
-            except Exception as exc:
-                logger.exception(
-                    f"[Live Chat] Failed to persist pending chat message: {exc}",
-                    exc_info=True,
-                )
+            if stream is not None:
+                await stream.aclose()
             session.interrupted_chat_requests.discard(message_id)
-            webchat_queue_mgr.remove_back_queue(message_id)
 
     async def build_chat_message_parts(self, message: list[dict]) -> list[dict]:
         return await build_webchat_message_parts(
@@ -860,7 +724,7 @@ class LiveChatService:
 
                     try:
                         result = await asyncio.wait_for(back_queue.get(), timeout=0.5)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         continue
 
                     if not result:

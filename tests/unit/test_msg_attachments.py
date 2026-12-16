@@ -9,16 +9,16 @@ import pytest
 
 from astrbot.builtin_stars.astrbot import group_chat_context as gcc
 from astrbot.core import msg_attachments
+from astrbot.core.astr_agent_runtime.tools import message_tools
+from astrbot.core.astr_agent_runtime.tools.message_tools import (
+    GetGroupMessageHistoryTool,
+    GetMsgAttachmentTool,
+)
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.message.components import At, File, Image, Plain, Record, Reply, Video
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryManager
-from astrbot.core.tools import message_tools
-from astrbot.core.tools.message_tools import (
-    GetGroupMessageHistoryTool,
-    GetMsgAttachmentTool,
-)
 
 
 class FakeBot:

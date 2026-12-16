@@ -31,7 +31,6 @@ export type ProviderExtras = {
 
 export type RealtimeVoiceForm = {
   backend: string
-  voice: string
   model: string
   ref_audio: string
   ref_text: string
@@ -44,18 +43,6 @@ export type RealtimeVoiceForm = {
   idle_compact_percent: number
 }
 
-// Voices of Codex realtime (v1/v3).
-export const REALTIME_VOICES = [
-  'juniper',
-  'maple',
-  'spruce',
-  'ember',
-  'vale',
-  'breeze',
-  'arbor',
-  'sol',
-  'cove'
-]
 // Emotions of the local server's TTS (IndexTTS-2.5); none keeps the
 // reference voice's own.
 export const EMOTIONS = [
@@ -167,7 +154,6 @@ export function extrasPayload(e: ProviderExtras) {
 export function realtimeVoiceFromConfig(v: any): RealtimeVoiceForm {
   return {
     backend: str(v?.backend) === 'local_infra' ? 'local_infra' : 'builtin',
-    voice: str(v?.voice),
     model: str(v?.model),
     ref_audio: str(v?.ref_audio),
     ref_text: str(v?.ref_text),
@@ -184,7 +170,6 @@ export function realtimeVoiceFromConfig(v: any): RealtimeVoiceForm {
 export function realtimeVoicePayload(v: RealtimeVoiceForm) {
   return {
     backend: v.backend,
-    voice: v.voice || '',
     model: (v.model || '').trim(),
     ref_audio: (v.ref_audio || '').trim(),
     ref_text: (v.ref_text || '').trim(),

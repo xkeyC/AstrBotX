@@ -15,8 +15,8 @@ def make_acm(persona_id: str = "default") -> MagicMock:
     """Build a mocked AstrBotConfigManager with the given default persona."""
     conf = {
         "agent_runner": {
-            "runner_type": "local",
-            "config": {"persona": {"persona_id": persona_id}},
+            "runner_type": "codex",
+            "config": {"persona_id": persona_id},
         },
         "provider_settings": {},
     }
@@ -132,37 +132,17 @@ async def test_get_default_persona_v3_uses_db_default():
 
 
 @pytest.mark.asyncio
-async def test_resolve_selected_persona_matches_db_default():
-    manager = make_manager([make_persona("default", "USER DEFAULT")])
-
-    with patch.object(pm.sp, "get_async", new=AsyncMock(return_value={})):
-        persona_id, persona, _, _ = await manager.resolve_selected_persona(
-            umo="test:umo",
-            conversation_persona_id="default",
-            platform_name="webchat",
-            provider_settings={},
-        )
-
-    assert persona_id == "default"
-    assert persona is not None
-    assert persona["prompt"] == "USER DEFAULT"
-
-
-@pytest.mark.asyncio
 async def test_resolve_selected_persona_webchat_implicit_uses_chatui_default():
     manager = make_manager([make_persona("default", "USER DEFAULT")])
 
-    with patch.object(pm.sp, "get_async", new=AsyncMock(return_value={})):
+    with patch.object(pm, "get_overrides", new=AsyncMock(return_value={})):
         (
             persona_id,
             persona,
-            _,
             use_webchat_special_default,
         ) = await manager.resolve_selected_persona(
             umo="test:umo",
-            conversation_persona_id=None,
             platform_name="webchat",
-            provider_settings={},
         )
 
     assert persona_id == "_chatui_default_"
@@ -174,40 +154,14 @@ async def test_resolve_selected_persona_webchat_implicit_uses_chatui_default():
 async def test_resolve_selected_persona_non_webchat_implicit_uses_db_default():
     manager = make_manager([make_persona("default", "USER DEFAULT")])
 
-    with patch.object(pm.sp, "get_async", new=AsyncMock(return_value={})):
+    with patch.object(pm, "get_overrides", new=AsyncMock(return_value={})):
         (
             persona_id,
             persona,
-            _,
             use_webchat_special_default,
         ) = await manager.resolve_selected_persona(
             umo="test:umo",
-            conversation_persona_id=None,
             platform_name="telegram",
-            provider_settings={},
-        )
-
-    assert persona_id == "default"
-    assert persona is not None
-    assert persona["prompt"] == "USER DEFAULT"
-    assert use_webchat_special_default is False
-
-
-@pytest.mark.asyncio
-async def test_resolve_selected_persona_explicit_default_ignores_chatui_default():
-    manager = make_manager([make_persona("default", "USER DEFAULT")])
-
-    with patch.object(pm.sp, "get_async", new=AsyncMock(return_value={})):
-        (
-            persona_id,
-            persona,
-            _,
-            use_webchat_special_default,
-        ) = await manager.resolve_selected_persona(
-            umo="test:umo",
-            conversation_persona_id="default",
-            platform_name="webchat",
-            provider_settings={},
         )
 
     assert persona_id == "default"
@@ -221,57 +175,55 @@ async def test_resolve_selected_persona_session_rule_default_uses_db_default():
     manager = make_manager([make_persona("default", "USER DEFAULT")])
 
     with patch.object(
-        pm.sp, "get_async", new=AsyncMock(return_value={"persona_id": "default"})
+        pm,
+        "get_overrides",
+        new=AsyncMock(return_value={"agent_runner.config.persona_id": "default"}),
     ):
         (
             persona_id,
             persona,
-            force_applied_persona_id,
             use_webchat_special_default,
         ) = await manager.resolve_selected_persona(
             umo="test:umo",
-            conversation_persona_id=None,
             platform_name="webchat",
-            provider_settings={},
         )
 
     assert persona_id == "default"
     assert persona is not None
     assert persona["prompt"] == "USER DEFAULT"
-    assert force_applied_persona_id == "default"
     assert use_webchat_special_default is False
 
 
 @pytest.mark.asyncio
 async def test_resolve_selected_persona_prefers_forced_session_persona():
-    acm = MagicMock()
-    acm.default_conf = {"provider_settings": {}}
-    manager = PersonaManager(MagicMock(), acm)
-    manager.personas_v3 = [
-        {"name": "event-persona", "prompt": "event"},
-        {"name": "session-persona", "prompt": "session"},
-    ]
+    """Fork precedence: a session's persona beats the one a plugin chose."""
+    manager = make_manager(
+        [
+            make_persona("event-persona", "event"),
+            make_persona("session-persona", "session"),
+        ],
+        persona_id="session-persona",
+    )
 
-    with patch(
-        "astrbot.core.persona_mgr.sp.get_async",
-        AsyncMock(return_value={"persona_id": "session-persona"}),
+    with patch.object(
+        pm,
+        "get_overrides",
+        new=AsyncMock(
+            return_value={"agent_runner.config.persona_id": "session-persona"}
+        ),
     ):
         (
             persona_id,
             persona,
-            force_applied_persona_id,
             use_webchat_default,
         ) = await manager.resolve_selected_persona(
             umo="platform:FriendMessage:user",
-            conversation_persona_id="conversation-persona",
             platform_name="aiocqhttp",
-            provider_settings={"default_personality": "default-persona"},
             selected_persona_id="event-persona",
         )
 
     assert persona_id == "session-persona"
-    assert persona == {"name": "session-persona", "prompt": "session"}
-    assert force_applied_persona_id == "session-persona"
+    assert persona is not None and persona["prompt"] == "session"
     assert use_webchat_default is False
 
 

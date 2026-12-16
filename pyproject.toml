@@ -1,9 +1,9 @@
 [project]
 name = "AstrBot"
-version = "4.29.4"
+version = "4.30.5"
 description = "Easy-to-use multi-platform LLM chatbot and development framework"
 readme = "README.md"
-license = { text = "AGPL-3.0-or-later" }
+license = "AGPL-3.0-or-later"
 requires-python = ">=3.12"
 
 keywords = ["AstrBot", "Agent", "Chatbot", "IM"]
@@ -27,7 +27,7 @@ dependencies = [
   "faiss-cpu>=1.14.3",
   "fastapi>=0.124.0",
   "filelock>=3.18.0",
-  "google-genai>=1.56.0",
+  "google-genai>=1.56.0", # bump to >=3.4.0 at some point
   "httpx[socks]>=0.28.1",
   "lark-oapi>=1.4.15",
   "mcp>=1.8.0,<2",
@@ -69,6 +69,7 @@ dependencies = [
   "pysocks>=1.7.1",
   "packaging>=24.2",
   "python-docx>=1.2.0",
+  "pywin32>=306 ; sys_platform == 'win32'",
   "pyotp>=2.9.0",
   "reportlab>=5.0.0",
   "xlrd>=2.0.2",
@@ -85,7 +86,7 @@ dependencies = [
   # requirement that names an immutable revision, so a branch here would
   # rebuild the whole Rust workspace on every install. Bump this SHA when the
   # binding changes.
-  "codex-astrbot @ git+https://github.com/xkeyC/codex_for_astrbot@d6a0906e76c2963fe00efc805e252f73f0f8405c#subdirectory=codex-rs/astrbot-py",
+  "codex-astrbot @ git+https://github.com/xkeyC/codex_for_astrbot@fb48dc577274e38bdf54b5cd1151f0fdf7e1e211#subdirectory=codex-rs/astrbot-py",
 ]
 
 [dependency-groups]
@@ -106,7 +107,7 @@ Repository = "https://github.com/AstrBotDevs/AstrBot"
 [tool.ruff]
 exclude = ["astrbot/core/utils/t2i/local_strategy.py", "astrbot/api/all.py", "tests"]
 line-length = 88
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -124,13 +125,17 @@ ignore = [
   "F403",
   "F405",
   "E501",
+  "ASYNC109", # Preserve explicit timeout arguments in async APIs.
   "ASYNC230", # TODO: handle ASYNC230 in AstrBot
   "ASYNC240", # TODO: handle ASYNC240 in AstrBot
+  "UP040",   # Preserve runtime type aliases used by plugins and Pydantic.
+  "UP042",   # Preserve string conversion of existing enums.
+  "UP046",   # Preserve shared TypeVars and generic class definitions in the plugin API.
 ]
 
 [tool.pyright]
 typeCheckingMode = "basic"
-pythonVersion = "3.10"
+pythonVersion = "3.12"
 reportMissingTypeStubs = false
 reportMissingImports = false
 include = ["astrbot"]

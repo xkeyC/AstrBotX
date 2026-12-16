@@ -95,7 +95,12 @@ class GroupChatContext:
     def cfg(self, event: AstrMessageEvent):
         cfg = self.context.get_config(umo=event.unified_msg_origin)
         group_context_cfg = cfg["provider_ltm_settings"]
-        image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
+        image_caption_prompt = group_context_cfg.get("image_caption_prompt")
+        if (
+            not isinstance(image_caption_prompt, str)
+            or not image_caption_prompt.strip()
+        ):
+            image_caption_prompt = cfg["provider_settings"]["image_caption_prompt"]
         image_caption_provider_id = group_context_cfg.get("image_caption_provider_id")
         image_caption = group_context_cfg["image_caption"] and bool(
             image_caption_provider_id
@@ -151,6 +156,8 @@ class GroupChatContext:
             session_id=uuid.uuid4().hex,
             image_urls=[image_url],
             persist=False,
+            # Passive group image captioning is best-effort; fail fast on errors.
+            request_max_retries=1,
         )
         if response.role == "err":
             # e.g. refused by content moderation: no caption, not its error text.
@@ -178,18 +185,38 @@ class GroupChatContext:
         return False
 
     async def remove_session(self, event: AstrMessageEvent) -> int:
-        umo = event.unified_msg_origin
-        lock = self._get_lock(umo)
-        async with lock:
-            cnt = len(self.raw_records.get(umo, deque()))
-            self.raw_records.pop(umo, None)
-            self._record_ids.pop(umo, None)
-            self._pending_triggers.pop(umo, None)
-            for rid in list(self._verdicts.get(umo, {})):
-                _drop_verdict(self._verdicts[umo], rid)
-            self._verdicts.pop(umo, None)
+        return self.clear_session(event.unified_msg_origin)
+
+    def clear_session(self, umo: str) -> int:
+        """Discard pending observations for one message origin.
+
+        Synchronous, so it runs between the locked sections, which do not
+        await, and needs no lock.
+
+        Args:
+            umo: Unified message origin whose conversation was cleared.
+
+        Returns:
+            Number of discarded observations.
+        """
+        records = self.raw_records.pop(umo, None)
+        self._record_ids.pop(umo, None)
+        self._pending_triggers.pop(umo, None)
+        for rid in list(self._verdicts.get(umo, {})):
+            _drop_verdict(self._verdicts[umo], rid)
+        self._verdicts.pop(umo, None)
         self._locks.pop(umo, None)
-        return cnt
+        return len(records) if records else 0
+
+    def clear_platform(self, platform_id: str) -> None:
+        """Discard all buffered observations owned by one adapter instance.
+
+        Args:
+            platform_id: Exact platform instance ID being cleaned up.
+        """
+        for umo in list(self.raw_records):
+            if umo.partition(":")[0] == platform_id:
+                self.clear_session(umo)
 
     async def handle_message(self, event: AstrMessageEvent) -> None:
         if event.get_message_type() != MessageType.GROUP_MESSAGE:
@@ -197,10 +224,15 @@ class GroupChatContext:
 
         umo = event.unified_msg_origin
         cfg = self.cfg(event)
+        records = self.raw_records[umo]
         final_message = await self._format_message(event, cfg)
+        # A deletion during image captioning retires this particular buffer.
+        if self.raw_records.get(umo) is not records:
+            return
 
         async with self._get_lock(umo):
-            records = self.raw_records[umo]
+            if self.raw_records.get(umo) is not records:
+                return
             record_ids = self._record_ids[umo]
             record_id = uuid.uuid4().hex
             records.append(final_message)

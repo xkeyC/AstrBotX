@@ -246,23 +246,9 @@ class VoiceChat:
             )
             if policy.persona_id:
                 event.set_selected_persona(policy.persona_id)
-            conversation_id = await ctx.conversation_manager.get_curr_conversation_id(
-                self.umo
-            )
-            conversation = (
-                await ctx.conversation_manager.get_conversation(
-                    self.umo, conversation_id
-                )
-                if conversation_id
-                else None
-            )
-            _, persona, _, _ = await ctx.persona_manager.resolve_selected_persona(
+            _, persona, _ = await ctx.persona_manager.resolve_selected_persona(
                 umo=self.umo,
-                conversation_persona_id=conversation.persona_id
-                if conversation
-                else None,
                 platform_name=self.umo.split(":", 1)[0],
-                provider_settings=ctx.get_config(umo=self.umo),
                 selected_persona_id=get_event_selected_persona_id(event),
             )
         except Exception as exc:  # noqa: BLE001 - the platform default applies

@@ -147,7 +147,9 @@ class _Engine:
         return {"status": "started", "turn_id": "turn-1"}
 
 
-async def _run(monkeypatch, temp_db, events, totals, cfg=None, streaming=False):
+async def _run(
+    monkeypatch, temp_db, events, totals, cfg=None, streaming=False, hooks=None
+):
     engine = _Engine(events, totals)
 
     async def get(options):
@@ -175,7 +177,7 @@ async def _run(monkeypatch, temp_db, events, totals, cfg=None, streaming=False):
     await runner.reset(
         request=req,
         run_context=_Wrapper(),
-        agent_hooks=BaseAgentRunHooks(),
+        agent_hooks=hooks or BaseAgentRunHooks(),
         # A short timeout: a test that runs out of events fails, not hangs.
         provider_config={"turn_timeout": 10, **(cfg or {})},
         streaming=streaming,
@@ -234,6 +236,30 @@ async def test_a_turn_is_recorded_for_the_stats_page(monkeypatch, temp_db):
         "output": 120,
     }
     assert stats["current_context_tokens"] == 2000
+
+
+@pytest.mark.asyncio
+async def test_the_reply_reaches_on_llm_response_before_agent_done(
+    monkeypatch, temp_db
+):
+    # Plugins rewrite or inspect the reply in on_llm_response; upstream made it
+    # a hook of its own, which the Codex runner has to call.
+    calls = []
+
+    class _Hooks(BaseAgentRunHooks):
+        async def on_llm_response(self, run_context, llm_response):
+            calls.append(("llm_response", llm_response.completion_text))
+
+        async def on_agent_done(self, run_context, llm_response):
+            calls.append(("agent_done", llm_response.completion_text))
+
+    events = [
+        {"type": "agent_message", "message": "hello", "phase": "final_answer"},
+        {"type": "task_complete"},
+    ]
+    await _run(monkeypatch, temp_db, events, [None, _total(100, 0, 10)], hooks=_Hooks())
+
+    assert calls == [("llm_response", "hello"), ("agent_done", "hello")]
 
 
 @pytest.mark.asyncio

@@ -4,11 +4,14 @@ AstrBot 测试配置
 提供共享的 pytest fixtures 和测试工具。
 """
 
+import asyncio
+import copy
 import json
 import os
 import sys
 from asyncio import Queue
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -18,6 +21,21 @@ import pytest_asyncio
 
 # 将项目根目录添加到 sys.path
 PROJECT_ROOT = Path(__file__).parent.parent
+
+# Fork: these cover upstream's built-in agent runtime (main agent sessions,
+# subagents, wake-up events), which the fork keeps but does not run -- Codex is
+# the only agent runner -- and whose "agent" configuration layout it does not
+# use (the fork keeps "agent_runner"). Ignored rather than deleted so upstream
+# changes to them still merge cleanly.
+collect_ignore = [
+    "test_process_stage_images.py",
+    "unit/test_wakeup_pipeline.py",
+    "unit/subagent/test_agent_configs.py",
+    "unit/subagent/test_agent_sdk.py",
+    "unit/subagent/test_delivery.py",
+    "unit/subagent/test_native.py",
+    "unit/subagent/test_templates.py",
+]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -25,70 +43,17 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("TESTING", "true")
 os.environ.setdefault("ASTRBOT_TEST_MODE", "true")
 
-
-# ============================================================
-# 测试收集和排序
-# ============================================================
-
-
-def pytest_collection_modifyitems(session, config, items):  # noqa: ARG001
-    """重新排序测试：单元测试优先，集成测试在后。"""
-    unit_tests = []
-    integration_tests = []
-    deselected = []
-    profile = config.getoption("--test-profile") or os.environ.get(
-        "ASTRBOT_TEST_PROFILE", "all"
-    )
-
-    for item in items:
-        item_path = Path(str(item.path))
-        is_integration = "integration" in item_path.parts
-
-        if is_integration:
-            if item.get_closest_marker("integration") is None:
-                item.add_marker(pytest.mark.integration)
-            item.add_marker(pytest.mark.tier_d)
-            integration_tests.append(item)
-        else:
-            if item.get_closest_marker("unit") is None:
-                item.add_marker(pytest.mark.unit)
-            if any(
-                item.get_closest_marker(marker) is not None
-                for marker in ("platform", "provider", "slow")
-            ):
-                item.add_marker(pytest.mark.tier_c)
-            unit_tests.append(item)
-
-    # 单元测试 -> 集成测试
-    ordered_items = unit_tests + integration_tests
-    if profile == "blocking":
-        selected_items = []
-        for item in ordered_items:
-            if item.get_closest_marker("tier_c") or item.get_closest_marker("tier_d"):
-                deselected.append(item)
-            else:
-                selected_items.append(item)
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-        items[:] = selected_items
-        return
-
-    items[:] = ordered_items
-
-
-def pytest_addoption(parser):
-    """增加测试执行档位选择。"""
-    parser.addoption(
-        "--test-profile",
-        action="store",
-        default=None,
-        choices=["all", "blocking"],
-        help="Select test profile. 'blocking' excludes auto-classified tier_c/tier_d tests.",
-    )
+# Nested conftests can import astrbot.core before pytest_configure runs.
+# Its global config reads and may write cmd_config.json during import.
+_test_root = TemporaryDirectory(prefix="astrbot-pytest-")
+_test_env = pytest.MonkeyPatch()
+_test_env.setenv("ASTRBOT_ROOT", _test_root.name)
 
 
 def pytest_configure(config):
-    """注册自定义标记。"""
+    """Register cleanup hooks for the isolated test data root and markers."""
+    config.add_cleanup(_test_root.cleanup)
+    config.add_cleanup(_test_env.undo)
     config.addinivalue_line("markers", "unit: 单元测试")
     config.addinivalue_line("markers", "integration: 集成测试")
     config.addinivalue_line("markers", "slow: 慢速测试")
@@ -100,6 +65,12 @@ def pytest_configure(config):
         "markers", "real_codex_engine: allowed to start a real Codex engine"
     )
     config.addinivalue_line("markers", "tier_d: D-tier tests (extended / integration)")
+
+
+def pytest_sessionfinish():
+    """Release pooled connections before Windows removes the isolated data root."""
+    if core := sys.modules.get("astrbot.core"):
+        asyncio.run(core.db_helper.engine.dispose())
 
 
 # ============================================================
@@ -263,15 +234,23 @@ def astrbot_config(temp_config_file: Path):
     """创建 AstrBotConfig 实例。"""
     from astrbot.core.config.astrbot_config import AstrBotConfig
 
-    config = AstrBotConfig()
-    config._config_path = str(temp_config_file)  # noqa: SLF001
-    return config
+    return AstrBotConfig(str(temp_config_file))
+
+
+@pytest.fixture(scope="module")
+def dashboard_test_config(tmp_path_factory):
+    """Create a separate persisted configuration for each dashboard test module."""
+    from astrbot.core.config.astrbot_config import AstrBotConfig
+    from astrbot.core.config.default import DEFAULT_CONFIG
+
+    path = tmp_path_factory.mktemp("dashboard-config") / "cmd_config.json"
+    return AstrBotConfig(str(path), default_config=copy.deepcopy(DEFAULT_CONFIG))
 
 
 @pytest.fixture
 def main_agent_build_config():
     """创建 MainAgentBuildConfig 实例。"""
-    from astrbot.core.astr_main_agent import MainAgentBuildConfig
+    from astrbot.core.astr_agent_runtime.main_agent import MainAgentBuildConfig
 
     return MainAgentBuildConfig(
         tool_call_timeout=60,
@@ -304,7 +283,46 @@ async def temp_db(temp_db_file: Path):
     finally:
         await db.engine.dispose()
         if temp_db_file.exists():
-            temp_db_file.unlink()
+            try:
+                temp_db_file.unlink()
+            except PermissionError:
+                pass
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def _initialized_sqlite_image(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Snapshot the empty, migrated database once per test session.
+
+    Closing the last connection checkpoints the write-ahead log into the
+    main database file before we read it.
+    """
+    from astrbot.core.db.sqlite import SQLiteDatabase
+
+    path = tmp_path_factory.mktemp("sqlite") / "template.db"
+    db = SQLiteDatabase(str(path))
+    try:
+        await db.initialize()
+    finally:
+        await db.engine.dispose()
+    return path.read_bytes()
+
+
+@pytest_asyncio.fixture
+async def database(temp_db, _initialized_sqlite_image: bytes):
+    """Seed a fresh database or migrate an existing test database in place.
+
+    A complete copy already contains the migrated schema, so setting inited
+    prevents get_db() from repeating initialization. The engine still applies
+    per-connection PRAGMAs when it opens each connection.
+    """
+    try:
+        with Path(temp_db.db_path).open("xb") as db_file:
+            db_file.write(_initialized_sqlite_image)
+    except FileExistsError:
+        await temp_db.initialize()
+    else:
+        temp_db.inited = True
+    return temp_db
 
 
 # ============================================================
@@ -344,6 +362,7 @@ async def mock_context(
     astrbot_config_mgr = MagicMock()
     knowledge_base_manager = MagicMock()
     cron_manager = MagicMock()
+    subagents = None
 
     context = Context(
         event_queue,
@@ -357,6 +376,7 @@ async def mock_context(
         astrbot_config_mgr,
         knowledge_base_manager,
         cron_manager,
+        subagents,
     )
 
     return context

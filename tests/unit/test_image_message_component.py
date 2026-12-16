@@ -21,7 +21,9 @@ async def test_image_convert_to_base64_uses_path_fallback(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_image_convert_to_base64_keeps_file_priority_over_unreadable_path(tmp_path):
+async def test_image_convert_to_base64_keeps_file_priority_over_unreadable_path(
+    tmp_path,
+):
     image_path = tmp_path / "agent-image.png"
     image_path.write_bytes(b"image-bytes")
     missing_path = tmp_path / "remote-cache-name.png"

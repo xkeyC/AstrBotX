@@ -1055,8 +1055,10 @@ class CodexAgentRunner(BaseAgentRunner[TContext]):
         Returns:
             The workspace-relative path, and where that is for the model.
         """
-        from astrbot.core.computer.computer_client import get_booter
-        from astrbot.core.tools.computer_tools.util import workspace_root
+        from astrbot.core.astr_agent_runtime.computer.computer_client import get_booter
+        from astrbot.core.astr_agent_runtime.tools.computer_tools.util import (
+            workspace_root,
+        )
 
         relative = f"{GENERATED_IMAGE_DIR}/{os.path.basename(path)}"
         runtime = self._computer_runtime()
@@ -1690,6 +1692,16 @@ class CodexAgentRunner(BaseAgentRunner[TContext]):
                 )
             ),
         )
+        # Upstream moved OnLLMResponseEvent out of on_agent_done into its own
+        # hook; fire it first, as before, so plugins (e.g. reply rewriters) can
+        # still change the final reply.
+        if self.final_llm_resp is not None:
+            try:
+                await self.agent_hooks.on_llm_response(
+                    self.run_context, self.final_llm_resp
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.error("Error in on_llm_response hook: %s", e, exc_info=True)
         try:
             await self.agent_hooks.on_agent_done(self.run_context, self.final_llm_resp)
         except Exception as e:  # noqa: BLE001

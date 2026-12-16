@@ -13,6 +13,7 @@ from astrbot.core.config.agent_runner import (
     get_agent_runner_config_default,
     normalize_agent_runner,
 )
+from astrbot.core.utils.astrbot_path import get_astrbot_data_path
 
 logger = logging.getLogger("astrbot")
 
@@ -180,6 +181,10 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
 
     Returns:
         Whether the configuration changed.
+
+    Raises:
+        ValueError: If legacy or staged subagent configuration is not an object.
+        OSError: If migration input cannot be safely persisted or read.
     """
     original = copy.deepcopy(config)
     changed = _migrate_agent_runner_config(config)
@@ -218,6 +223,35 @@ def migrate_config_on_load(config: dict[str, Any], config_path: Path) -> bool:
     changed = _migrate_local_infra(config) or changed
     changed = _migrate_web_search_settings(config) or changed
     changed = _migrate_local_runtime_removal(config) or changed
+    changed = _migrate_platform_options(config) or changed
+    return changed
+
+
+def _migrate_platform_options(config: dict[str, Any]) -> bool:
+    """Drop platform options upstream removed (v4.30): QQ official markdown
+    and stored logo tokens.
+
+    Args:
+        config: Mutable AstrBot configuration loaded from disk.
+
+    Returns:
+        Whether the configuration changed.
+    """
+    changed = False
+    platforms = config.get("platform")
+    if isinstance(platforms, list):
+        for platform_config in platforms:
+            if not isinstance(platform_config, dict):
+                continue
+            if (
+                platform_config.get("type") in {"qq_official", "qq_official_webhook"}
+                and "use_markdown" in platform_config
+            ):
+                platform_config.pop("use_markdown")
+                changed = True
+            if "logo_token" in platform_config:
+                platform_config.pop("logo_token")
+                changed = True
     return changed
 
 
@@ -519,12 +553,9 @@ def _migrate_voice_settings(config: dict[str, Any]) -> bool:
             ):
                 if platform_conf.get(old) not in (None, ""):
                     voice[new] = platform_conf[old]
-        for old, new in (
-            ("mumble_voice_voice", "voice"),
-            ("mumble_voice_model", "model"),
-        ):
-            if platform_conf.get(old) and not voice.get(new):
-                voice[new] = platform_conf[old]
+        # Fork: the realtime voice choice is gone (Codex takes no voice).
+        if platform_conf.get("mumble_voice_model") and not voice.get("model"):
+            voice["model"] = platform_conf["mumble_voice_model"]
         for key in _MUMBLE_VOICE_KEYS:
             platform_conf.pop(key, None)
         changed = True
@@ -587,10 +618,9 @@ def _migrate_qq_call_voice(config: dict[str, Any], config_path: Path) -> bool:
             if plugin.get(old) not in (None, ""):
                 voice[new] = plugin[old]
         changed = True
-    for old, new in (("voice", "voice"), ("voice_model", "model")):
-        if plugin.get(old) and not voice.get(new):
-            voice[new] = plugin[old]
-            changed = True
+    if plugin.get("voice_model") and not voice.get("model"):
+        voice["model"] = plugin["voice_model"]
+        changed = True
     try:
         marker.write_text(
             "The QQ call plugin's voice backend settings were taken over by realtime_voice.\n",
@@ -685,12 +715,12 @@ def finalize_config_migrations(configs: list[dict[str, Any]]) -> bool:
             isinstance(provider, dict)
             and (
                 provider.get("provider_type") == "agent_runner"
-                or effective_provider_map.get(provider.get("id"), {}).get(
+                or effective_provider_map.get(provider.get("id") or "", {}).get(
                     "provider_type"
                 )
                 == "agent_runner"
                 or _get_provider_runner_type(
-                    effective_provider_map.get(provider.get("id"), provider)
+                    effective_provider_map.get(provider.get("id") or "", provider)
                 )
                 is not None
             )
@@ -825,10 +855,22 @@ async def migra(
         acm: Initialized AstrBot configuration manager.
     """
     from astrbot.core.db.migration.migra_45_to_46 import migrate_45_to_46
+    from astrbot.core.db.migration.migra_agent_configs import migrate_agent_configs
     from astrbot.core.db.migration.migra_token_usage import migrate_token_usage
     from astrbot.core.db.migration.migra_webchat_session import (
         migrate_webchat_session,
     )
+    from astrbot.core.resource_settings import migrate_legacy_settings
+    from astrbot.core.skills.skill_manager import SKILLS_CONFIG_FILENAME
+
+    try:
+        await migrate_legacy_settings(
+            Path(get_astrbot_data_path()) / SKILLS_CONFIG_FILENAME
+        )
+    except Exception:
+        logger.exception("Could not migrate legacy resource settings")
+
+    await migrate_agent_configs(db, list(acm.confs.values()))
 
     try:
         await migrate_45_to_46(astrbot_config_mgr, umop_config_router)

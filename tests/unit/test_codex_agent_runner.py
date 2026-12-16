@@ -295,9 +295,21 @@ def test_a_chat_provider_goes_over_the_chat_wire(tmp_path):
                     "base_url": "http://192.168.6.116:8731/v1",
                     "compact_max_output_tokens": "max",
                 },
-                {"id": "n", "base_url": "http://n/v1", "compact_max_output_tokens": 8192},
-                {"id": "bad", "base_url": "http://b/v1", "compact_max_output_tokens": True},
-                {"id": "s", "base_url": "http://s/v1", "compact_max_output_tokens": " 4096 "},
+                {
+                    "id": "n",
+                    "base_url": "http://n/v1",
+                    "compact_max_output_tokens": 8192,
+                },
+                {
+                    "id": "bad",
+                    "base_url": "http://b/v1",
+                    "compact_max_output_tokens": True,
+                },
+                {
+                    "id": "s",
+                    "base_url": "http://s/v1",
+                    "compact_max_output_tokens": " 4096 ",
+                },
             ],
         }
     )
@@ -799,8 +811,8 @@ def test_releasing_a_thread_unloads_it_and_forgets_its_context():
 def test_a_sender_limited_to_some_tools_can_still_manage_tool_tasks():
     """astrbot_tool_task only manages tools this chat started, so no tool rule
     hides or refuses it, and its presence lets timed-out tools keep running."""
+    from astrbot.core.astr_agent_runtime.tools.tool_tasks import ToolTaskTool
     from astrbot.core.permission_rules import PermissionPolicy
-    from astrbot.core.tools.tool_tasks import ToolTaskTool
 
     tools = ToolSet([_tool("weather"), ToolTaskTool()])
     only_weather = PermissionPolicy(rule_name="r", tools_allow=("weather",))

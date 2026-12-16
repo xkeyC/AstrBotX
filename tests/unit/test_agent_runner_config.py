@@ -142,8 +142,9 @@ async def test_agent_request_migrates_legacy_runner_to_codex(runner_type: str):
         },
     }
     stage = AgentRequestSubStage()
+    context = SimpleNamespace(astrbot_config=config, agent_runtimes={})
 
-    await stage.initialize(SimpleNamespace(astrbot_config=config))
+    await stage.initialize(context)
 
     assert config["agent_runner"] == _codex_default_runner()
     assert stage.agent_sub_stage.runner_type == "codex"
@@ -474,7 +475,7 @@ def test_mumble_voice_settings_move_to_the_runner():
     assert voice["ref_audio"] == "voice.wav"
     assert voice["emotion"] == "sad"
     assert voice["emotion_strength"] == 0.4
-    assert voice["voice"] == "cove"
+    assert "voice" not in voice
     # Once only.
     assert not migrate_config_on_load(config, Path("cmd_config.json"))
 
@@ -521,7 +522,7 @@ def test_the_qq_call_plugin_voice_backend_moves_to_the_runner(tmp_path):
     assert config["local_infra"]["base_url"] == "http://infra:17890"
     assert voice["ref_audio"] == "voice.wav"
     assert voice["emotion"] == "happy"
-    assert voice["voice"] == "cove"
+    assert "voice" not in voice
     # Once only, and the plugin's file is left alone.
     assert not migrate_config_on_load(config, path)
     assert (
