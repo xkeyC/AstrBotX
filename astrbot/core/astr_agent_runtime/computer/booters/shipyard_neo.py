@@ -785,6 +785,16 @@ class ShipyardNeoBooter(ComputerBooter):
             and (self.is_auto_mode or saved.get("endpoint") == endpoint)
             else {}
         )
+        # The fork keeps a session's workspace in its bound sandbox, so an
+        # idle session reports that one.
+        from ..computer_client import SANDBOX_BINDING_KEY
+
+        bound = await sp.session_get(session_id, SANDBOX_BINDING_KEY)
+        bound_id = (
+            bound.get("sandbox_id")
+            if isinstance(bound, dict) and bound.get("booter") == "shipyard_neo"
+            else None
+        )
         return {
             "profile": (
                 getattr(self._sandbox, "profile", None)
@@ -793,7 +803,8 @@ class ShipyardNeoBooter(ComputerBooter):
                 or self.DEFAULT_PROFILE
             ),
             "sandbox_id": getattr(self._sandbox, "id", None)
-            or saved_dict.get("sandbox_id"),
+            or saved_dict.get("sandbox_id")
+            or bound_id,
             "workspace_id": self.cargo_id or saved_dict.get("cargo_id"),
         }
 
@@ -856,15 +867,24 @@ class ShipyardNeoBooter(ComputerBooter):
                     and bound_endpoint != self.AUTO_SENTINEL
                     and bound_endpoint != endpoint.rstrip("/")
                 ):
-                    raise ValueError(
-                        f"Bound sandbox belongs to {bound_endpoint}, not {endpoint}."
+                    # Bound on another Bay, which boot no longer reuses
+                    # (``_load_sandbox_binding``): forget the binding and
+                    # leave that sandbox to its Bay's TTL.
+                    logger.warning(
+                        "[Computer] Bound sandbox %s belongs to %s, not %s; "
+                        "forgetting the binding without deleting it",
+                        sandbox_id,
+                        bound_endpoint,
+                        endpoint,
                     )
-                async with BayClient(
-                    endpoint_url=endpoint, access_token=token
-                ) as client:
-                    sandbox = await _ignore_404(client.get_sandbox(sandbox_id))
-                    if sandbox is not None:
-                        await _ignore_404(sandbox.delete())
+                    sandbox_id = ""
+                else:
+                    async with BayClient(
+                        endpoint_url=endpoint, access_token=token
+                    ) as client:
+                        sandbox = await _ignore_404(client.get_sandbox(sandbox_id))
+                        if sandbox is not None:
+                            await _ignore_404(sandbox.delete())
             finally:
                 if not had_manager and self._bay_manager is not None:
                     await self._bay_manager.close_client()

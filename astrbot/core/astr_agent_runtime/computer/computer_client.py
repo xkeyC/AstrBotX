@@ -771,7 +771,11 @@ async def get_booter(
             except BaseException as e:
                 logger.error(f"Error booting sandbox for session {session_id}: {e}")
                 try:
-                    if booter_type == "shipyard_neo":
+                    # A reused sandbox holds the session's workspace: a
+                    # cancelled boot must not delete it (Bay's TTL reclaims it).
+                    if booter_type == "shipyard_neo" and (
+                        getattr(client, "reused_sandbox", False) is not True
+                    ):
                         await client.shutdown(delete_sandbox=True)
                     else:
                         await client.shutdown()

@@ -742,7 +742,9 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             conversation_id=conversation_id,
             max_attempts=request_max_retries,
         ) as (response, request):
-            request.usage = self._parse_usage(response)
+            # Unreported usage stays unknown in the ledger, not zero.
+            if self._field(response, "usage") is not None:
+                request.usage = self._parse_usage(response)
             if self._field(response, "status") == "failed":
                 request.status = "error"
 
@@ -1063,12 +1065,14 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                             f"response_id={response_id}"
                         )
 
-                    yield final_response
-                    return
-
-            raise EmptyModelOutputError(
-                f"Responses stream ended without a terminal event. response_id={response_id}"
-            )
+                    break
+            else:
+                raise EmptyModelOutputError(
+                    f"Responses stream ended without a terminal event. response_id={response_id}"
+                )
+        # Yielded after the attempt is recorded, as upstream does: the
+        # consumer's handling of it is not part of the request.
+        yield final_response
 
     def _collect_response_tool_calls(
         self,

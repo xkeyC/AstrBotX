@@ -433,6 +433,39 @@ class TestSandboxReuse:
         assert save.await_args.args[3] is booter
         computer_client.session_booter.pop("s-reuse", None)
 
+    @pytest.mark.asyncio
+    async def test_cancelled_reuse_boot_keeps_bound_sandbox(self, monkeypatch):
+        from astrbot.core.astr_agent_runtime.computer import computer_client
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
+
+        monkeypatch.delitem(computer_client.session_booter, "s-cancel", raising=False)
+        ctx = TestGetBooterRebuild()._make_fake_context()
+
+        async def _fake_boot(_self, _sid):
+            _self._sandbox = SimpleNamespace(id=_self._reuse_sandbox_id)  # type: ignore[assignment]
+
+        shutdown = AsyncMock()
+        with (
+            patch.object(ShipyardNeoBooter, "boot", _fake_boot),
+            patch.object(ShipyardNeoBooter, "shutdown", shutdown),
+            patch(
+                "astrbot.core.astr_agent_runtime.computer.computer_client._load_sandbox_binding",
+                AsyncMock(return_value="old-sandbox"),
+            ),
+            patch(
+                "astrbot.core.astr_agent_runtime.computer.computer_client._sync_skills_to_sandbox",
+                AsyncMock(side_effect=asyncio.CancelledError),
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await computer_client.get_booter(ctx, "s-cancel")
+
+        # The session's workspace lives in the bound sandbox: closed, not deleted.
+        shutdown.assert_awaited_once_with()
+        assert "s-cancel" not in computer_client.session_booter
+
 
 class TestDeleteBoundSandbox:
     @pytest.mark.asyncio
@@ -488,9 +521,11 @@ class TestDeleteBoundSandbox:
             sandbox.delete.assert_awaited_once_with()
             removed.assert_awaited_once()
         else:
-            with pytest.raises(ValueError, match="belongs to"):
-                await booter._delete_bound_sandbox("umo")
+            # Bound on another Bay: the binding is forgotten, that sandbox
+            # is left alone, and reset can go on.
+            assert await booter._delete_bound_sandbox("umo") is None
             sandbox.delete.assert_not_awaited()
+            removed.assert_awaited_once()
 
 
 class TestTtlRenewal:
