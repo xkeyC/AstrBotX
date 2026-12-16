@@ -46,21 +46,6 @@ from astrbot.core.utils.image_ref_utils import is_supported_image_ref
 from astrbot.core.utils.plugin_scope import plugin_id_for_callback, plugin_scope
 from astrbot.core.utils.string_utils import normalize_and_dedupe_strings
 
-BACKGROUND_TASK_RESULT_WOKE_USER_PROMPT = (
-    "<system_reminder>\n"
-    "A background task you initiated has completed. "
-    "Use the existing conversation to decide what to do next. "
-    "Do not send a message if no meaningful action is required. "
-    "If contacting the user, explain why and refer to the task naturally. "
-    "You can use `send_message_to_user` to send images, files, and other generated artifacts. "
-    "Only messages sent through `send_message_to_user` are delivered to the user. "
-    "Use it for all user-facing messages, including any necessary summary. "
-    'When finished, respond only with "Task complete".\n\n'
-    "# BACKGROUND TASK CONTEXT\n"
-    "{background_task_result}"
-    "\n</system_reminder>"
-)
-
 
 class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
     @classmethod

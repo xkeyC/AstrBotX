@@ -520,7 +520,6 @@ class StatService:
                 cached_input = record.token_input_cached or 0
                 input_tokens = (record.token_input_other or 0) + cached_input
                 token_total = input_tokens + (record.token_output or 0)
-                provider_id = record.provider_id or "unknown"
                 provider_model = record.provider_model or "Unknown"
                 # Codex rows share a provider (usually "openai"), so the trend
                 # and ranking are by model, which is what tells them apart.
