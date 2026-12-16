@@ -4,7 +4,6 @@ import asyncio
 import base64
 import json
 import os
-import re
 import time
 import uuid
 import wave
@@ -15,7 +14,6 @@ import jwt
 from starlette.websockets import WebSocketDisconnect
 
 from astrbot import logger
-from astrbot.core import sp
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.platform.sources.webchat.message_parts_helper import (
     build_webchat_message_parts,
@@ -29,7 +27,6 @@ from astrbot.core.utils.astrbot_path import get_astrbot_data_path, get_astrbot_t
 from astrbot.core.utils.datetime_utils import generate_timestamp_id
 from astrbot.dashboard.services.chat_service import (
     ChatService,
-    build_bot_history_content,
 )
 
 SendJson = Callable[[dict], Awaitable[None]]
@@ -283,86 +280,6 @@ class LiveChatService:
             attachments_dir=self.attachments_dir,
             fallback_dirs=[self.webchat_img_dir],
             display_name=display_name,
-        )
-
-    @staticmethod
-    def extract_web_search_refs(accumulated_text: str, accumulated_parts: list) -> dict:
-        supported = [
-            "web_search_baidu",
-            "web_search_tavily",
-            "web_search_bocha",
-            "web_search_brave",
-            "web_search_deepseek",
-            "web_search_serpapi",
-            "news_search_serpapi",
-            "image_search_serpapi",
-            "finance_search_serpapi",
-            "scholar_search_serpapi",
-        ]
-        web_search_results = {}
-        tool_call_parts = [
-            p
-            for p in accumulated_parts
-            if p.get("type") == "tool_call" and p.get("tool_calls")
-        ]
-
-        for part in tool_call_parts:
-            for tool_call in part["tool_calls"]:
-                if tool_call.get("name") not in supported or not tool_call.get(
-                    "result"
-                ):
-                    continue
-                try:
-                    result_data = json.loads(tool_call["result"])
-                    for item in result_data.get("results", []):
-                        if idx := item.get("index"):
-                            web_search_results[idx] = {
-                                "url": item.get("url"),
-                                "title": item.get("title"),
-                                "snippet": item.get("snippet"),
-                            }
-                except (json.JSONDecodeError, KeyError):
-                    pass
-
-        if not web_search_results:
-            return {}
-
-        ref_indices = {
-            match.strip() for match in re.findall(r"<ref>(.*?)</ref>", accumulated_text)
-        }
-
-        used_refs = []
-        for ref_index in ref_indices:
-            if ref_index not in web_search_results:
-                continue
-            payload = {"index": ref_index, **web_search_results[ref_index]}
-            if favicon := sp.temporary_cache.get("_ws_favicon", {}).get(payload["url"]):
-                payload["favicon"] = favicon
-            used_refs.append(payload)
-
-        return {"used": used_refs} if used_refs else {}
-
-    async def save_bot_message(
-        self,
-        webchat_conv_id: str,
-        message_parts: list[dict],
-        agent_stats: dict,
-        refs: dict,
-        turn_id: str | None = None,
-    ):
-        new_his = build_bot_history_content(
-            message_parts,
-            agent_stats=agent_stats,
-            refs=refs,
-        )
-
-        return await self.platform_history_mgr.insert(
-            platform_id="webchat",
-            user_id=webchat_conv_id,
-            content=new_his,
-            sender_id="bot",
-            sender_name="bot",
-            turn_id=turn_id,
         )
 
     async def send_chat_payload(

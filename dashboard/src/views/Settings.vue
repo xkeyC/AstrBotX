@@ -233,7 +233,7 @@
                                     <div class="settings-item__subtitle">{{ tm('system.onboarding.subtitle') }}</div>
                                 </div>
                                 <div class="settings-item__control">
-                                    <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/chat/onboarding">
+                                    <v-btn color="primary" variant="tonal" prepend-icon="mdi-restart" to="/welcome">
                                         {{ tm('system.onboarding.button') }}
                                     </v-btn>
                                 </div>

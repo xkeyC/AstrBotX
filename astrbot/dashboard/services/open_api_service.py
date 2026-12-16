@@ -28,7 +28,6 @@ from astrbot.dashboard.services.auth_service import (
 )
 from astrbot.dashboard.services.chat_service import (
     BotMessageAccumulator,
-    collect_plain_text_from_message_parts,
 )
 
 SendJson = Callable[[dict], Awaitable[None]]
@@ -44,7 +43,6 @@ class OpenApiServiceError(Exception):
 class OpenApiWebSocketChatBridge:
     build_user_message_parts: Callable[[object], Awaitable[list]]
     create_attachment_from_file: Callable[[str, str], Awaitable[Any]]
-    extract_web_search_refs: Callable[[str, list], dict]
     insert_user_message: Callable[[str, str, list], Awaitable[None]]
     save_bot_message: Callable[..., Awaitable[Any]]
 
@@ -420,7 +418,6 @@ class OpenApiService:
 
         message_accumulator = BotMessageAccumulator()
         agent_stats = {}
-        refs = {}
         finalized = False
         stream_error: Exception | None = None
 
@@ -433,23 +430,13 @@ class OpenApiService:
             Returns:
                 The saved history record, or None if there was no output.
             """
-            nonlocal refs
-            if not (message_accumulator.has_content() or refs or agent_stats):
+            if not (message_accumulator.has_content() or agent_stats):
                 return None
             parts = message_accumulator.build_message_parts(final=final)
-            try:
-                refs = chat_bridge.extract_web_search_refs(
-                    collect_plain_text_from_message_parts(parts), parts
-                )
-            except Exception as exc:
-                logger.exception(
-                    f"Open API WS failed to extract web search refs: {exc}"
-                )
             record = await chat_bridge.save_bot_message(
                 session_id,
                 parts,
                 agent_stats,
-                refs,
                 record=message_accumulator.record,
             )
             message_accumulator.record = record

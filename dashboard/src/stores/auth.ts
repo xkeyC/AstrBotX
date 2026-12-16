@@ -63,11 +63,9 @@ export const useAuthStore = defineStore("auth", {
         return;
       }
       if (continueSetup && data?.onboarding_required === true) {
-        router.replace(
-          installReturnUrl
-            ? { path: '/chat/onboarding', query: { redirect: installReturnUrl } }
-            : '/chat/onboarding',
-        );
+        // The fork's setup steps (Codex login, platform) are on the welcome
+        // page; upstream's chat onboarding sets up the built-in agent.
+        router.replace(installReturnUrl || '/welcome');
       } else if (installReturnUrl) {
         router.replace(installReturnUrl);
       } else if (await this.checkOnboardingCompleted()) {

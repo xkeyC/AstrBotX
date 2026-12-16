@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
@@ -13,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from astrbot.core import logger, sp
+from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db import BaseDatabase
 from astrbot.core.db.conversation import ContextUnavailableError
@@ -162,7 +161,6 @@ def build_bot_history_content(
     message_parts: list[dict],
     *,
     agent_stats: dict | None = None,
-    refs: dict | None = None,
     include_reasoning_field: bool = True,
 ) -> dict[str, Any]:
     normalized_parts = normalize_reasoning_message_parts(message_parts)
@@ -172,8 +170,6 @@ def build_bot_history_content(
         content["reasoning"] = reasoning
     if agent_stats:
         content["agent_stats"] = agent_stats
-    if refs:
-        content["refs"] = refs
     return content
 
 
@@ -336,58 +332,6 @@ class BotMessageAccumulator:
         return parsed if isinstance(parsed, dict) else None
 
 
-def extract_web_search_refs(accumulated_text: str, accumulated_parts: list) -> dict:
-    supported = [
-        "web_search_baidu",
-        "web_search_tavily",
-        "web_search_bocha",
-        "web_search_brave",
-        "web_search_deepseek",
-        "web_search_serpapi",
-        "news_search_serpapi",
-        "image_search_serpapi",
-        "finance_search_serpapi",
-        "scholar_search_serpapi",
-    ]
-    web_search_results = {}
-    tool_call_parts = [
-        p
-        for p in accumulated_parts
-        if p.get("type") == "tool_call" and p.get("tool_calls")
-    ]
-
-    for part in tool_call_parts:
-        for tool_call in part["tool_calls"]:
-            if tool_call.get("name") not in supported or not tool_call.get("result"):
-                continue
-            try:
-                result_data = json.loads(tool_call["result"])
-                for item in result_data.get("results", []):
-                    if idx := item.get("index"):
-                        web_search_results[idx] = {
-                            "url": item.get("url"),
-                            "title": item.get("title"),
-                            "snippet": item.get("snippet"),
-                        }
-            except (json.JSONDecodeError, KeyError):
-                pass
-
-    if not web_search_results:
-        return {}
-
-    ref_indices = {m.strip() for m in re.findall(r"<ref>(.*?)</ref>", accumulated_text)}
-    used_refs = []
-    for ref_index in ref_indices:
-        if ref_index not in web_search_results:
-            continue
-        payload = {"index": ref_index, **web_search_results[ref_index]}
-        if favicon := sp.temporary_cache.get("_ws_favicon", {}).get(payload["url"]):
-            payload["favicon"] = favicon
-        used_refs.append(payload)
-
-    return {"used": used_refs} if used_refs else {}
-
-
 def sanitize_message_content(content: dict) -> dict:
     if not isinstance(content, dict):
         raise ValueError("Missing key: content")
@@ -497,7 +441,6 @@ class ChatRunState:
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     message_parts: list[dict] = field(default_factory=list)
     agent_stats: dict = field(default_factory=dict)
-    refs: dict = field(default_factory=dict)
     revision: int = 0
     status: str = "running"
     task: asyncio.Task[None] | None = None
@@ -931,7 +874,6 @@ class ChatService:
         webchat_conv_id: str,
         message_parts: list[dict],
         agent_stats: dict,
-        refs: dict,
         turn_id: str | None = None,
         platform_history_id: str = "webchat",
         record=None,
@@ -942,7 +884,6 @@ class ChatService:
             webchat_conv_id: WebChat conversation ID.
             message_parts: Everything the bot sent in this turn so far.
             agent_stats: Latest agent statistics.
-            refs: Web search references.
             turn_id: Turn the record belongs to.
             platform_history_id: History bucket (main chat or thread).
             record: This turn's record from an earlier save, if any.
@@ -953,7 +894,6 @@ class ChatService:
         content = build_bot_history_content(
             message_parts,
             agent_stats=agent_stats,
-            refs=refs,
         )
         if record is not None:
             await self.platform_history_mgr.update(record.id, content=content)
@@ -992,7 +932,6 @@ class ChatService:
                     "content": build_bot_history_content(
                         deepcopy(run.message_parts),
                         agent_stats=deepcopy(run.agent_stats),
-                        refs=deepcopy(run.refs),
                     ),
                 }
             )
@@ -1050,7 +989,6 @@ class ChatService:
                 "content": build_bot_history_content(
                     deepcopy(run.message_parts),
                     agent_stats=deepcopy(run.agent_stats),
-                    refs=deepcopy(run.refs),
                 ),
             }
         snapshot_revision = run.revision
@@ -1147,24 +1085,13 @@ class ChatService:
             parts = reply.build_message_parts(final=final)
             if final:
                 run.message_parts = deepcopy(parts)
-            if not (parts or run.refs or run.agent_stats):
+            if not (parts or run.agent_stats):
                 return
-
-            try:
-                run.refs = extract_web_search_refs(
-                    collect_plain_text_from_message_parts(parts), parts
-                )
-            except Exception as exc:
-                logger.exception(
-                    f"Failed to extract web search refs: {exc}",
-                    exc_info=True,
-                )
 
             record = await self.save_bot_message(
                 run.session_id,
                 parts,
                 run.agent_stats,
-                run.refs,
                 run.turn_id,
                 run.platform_history_id,
                 record=reply.record,

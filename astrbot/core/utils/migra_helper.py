@@ -855,7 +855,6 @@ async def migra(
         acm: Initialized AstrBot configuration manager.
     """
     from astrbot.core.db.migration.migra_45_to_46 import migrate_45_to_46
-    from astrbot.core.db.migration.migra_agent_configs import migrate_agent_configs
     from astrbot.core.db.migration.migra_token_usage import migrate_token_usage
     from astrbot.core.db.migration.migra_webchat_session import (
         migrate_webchat_session,
@@ -869,8 +868,6 @@ async def migra(
         )
     except Exception:
         logger.exception("Could not migrate legacy resource settings")
-
-    await migrate_agent_configs(db, list(acm.confs.values()))
 
     try:
         await migrate_45_to_46(astrbot_config_mgr, umop_config_router)

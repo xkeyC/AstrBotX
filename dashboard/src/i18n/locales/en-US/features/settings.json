@@ -134,7 +134,7 @@
     "title": "System",
     "onboarding": {
       "title": "First-run setup",
-      "subtitle": "Revisit models, test ChatUI, and configure messaging platforms without resetting existing settings.",
+      "subtitle": "Go back to the setup steps on the welcome page: Codex sign-in, messaging platforms and computer access. Existing settings are kept.",
       "button": "Reopen setup"
     },
     "restart": {
