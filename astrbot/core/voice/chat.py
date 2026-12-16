@@ -225,10 +225,14 @@ class VoiceChat:
         for the voice model, or empty when there are none.
 
         The persona is resolved as for the chat's turns: a persona the
-        permission rules pick for the speaker, else one forced on the session,
-        else the conversation's, else the configured default.
+        permission rules pick for the speaker, else the session's, else the
+        configured default.
         """
-        from astrbot.core.event_llm_overrides import get_event_selected_persona_id
+        from astrbot.core.event_llm_overrides import (
+            get_event_policy_persona_id,
+            get_event_selected_persona_id,
+            set_event_policy_persona,
+        )
         from astrbot.core.permission_rules import CONFIG_KEY, policy_for_event
         from astrbot.core.star.context import current_context
 
@@ -245,11 +249,12 @@ class VoiceChat:
                 event, ctx.get_config(umo=self.umo).get(CONFIG_KEY) or []
             )
             if policy.persona_id:
-                event.set_selected_persona(policy.persona_id)
+                set_event_policy_persona(event, policy.persona_id)
             _, persona, _ = await ctx.persona_manager.resolve_selected_persona(
                 umo=self.umo,
                 platform_name=self.umo.split(":", 1)[0],
                 selected_persona_id=get_event_selected_persona_id(event),
+                policy_persona_id=get_event_policy_persona_id(event),
             )
         except Exception as exc:  # noqa: BLE001 - the platform default applies
             logger.warning("Voice: persona of %s not resolved: %s", self.umo, exc)

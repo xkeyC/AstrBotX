@@ -540,6 +540,7 @@ class TestEnsurePersonaAndSkills:
             umo=mock_event.unified_msg_origin,
             platform_name=mock_event.get_platform_name.return_value,
             selected_persona_id="event-persona",
+            policy_persona_id=None,
         )
         assert "Event persona." in _dynamic_context_text(req)
 

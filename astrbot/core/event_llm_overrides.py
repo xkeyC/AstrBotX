@@ -21,3 +21,24 @@ def get_event_selected_persona_id(event: Any) -> str | None:
         return normalize_event_override_id(event.get_extra(SELECTED_PERSONA_EXTRA_KEY))
     except Exception:
         return None
+
+
+# Fork: the persona a permission rule chose for this event. It outranks the
+# session's persona, which a plugin's choice does not.
+POLICY_PERSONA_EXTRA_KEY = "_policy_persona"
+
+
+def set_event_policy_persona(event: Any, persona_id: str) -> None:
+    """Select a permission rule's persona for this event."""
+    event.set_selected_persona(persona_id)
+    event.set_extra(POLICY_PERSONA_EXTRA_KEY, persona_id)
+
+
+def get_event_policy_persona_id(event: Any) -> str | None:
+    """The permission rule's persona, while it is still the event's choice."""
+    selected = get_event_selected_persona_id(event)
+    try:
+        policy = normalize_event_override_id(event.get_extra(POLICY_PERSONA_EXTRA_KEY))
+    except Exception:
+        return None
+    return policy if policy is not None and policy == selected else None

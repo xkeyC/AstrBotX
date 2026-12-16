@@ -61,7 +61,10 @@ from astrbot.core.astr_main_agent_resources import (
 )
 from astrbot.core.conversation_mgr import Conversation
 from astrbot.core.db import BaseDatabase
-from astrbot.core.event_llm_overrides import get_event_selected_persona_id
+from astrbot.core.event_llm_overrides import (
+    get_event_policy_persona_id,
+    get_event_selected_persona_id,
+)
 from astrbot.core.message.components import Reply
 from astrbot.core.persona_error_reply import (
     extract_persona_custom_error_message_from_persona,
@@ -401,6 +404,7 @@ async def _ensure_persona_and_skills(
         umo=event.unified_msg_origin,
         platform_name=event.get_platform_name(),
         selected_persona_id=get_event_selected_persona_id(event),
+        policy_persona_id=get_event_policy_persona_id(event),
     )
 
     event.set_extra("_trace_persona_id", persona_id)

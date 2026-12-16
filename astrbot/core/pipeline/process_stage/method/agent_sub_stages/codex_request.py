@@ -33,6 +33,7 @@ from astrbot.core.astr_main_agent import (
     _proactive_cron_job_tools,
     _process_quote_message,
 )
+from astrbot.core.event_llm_overrides import set_event_policy_persona
 from astrbot.core.message.components import File, Image, Record, Reply
 from astrbot.core.permission_rules import CONFIG_KEY as PERMISSION_RULES_KEY
 from astrbot.core.permission_rules import policy_for_event
@@ -133,7 +134,7 @@ async def prepare_codex_request(
     config = _build_config(astrbot_config, runner_config, plugin_context)
     policy = policy_for_event(event, astrbot_config.get(PERMISSION_RULES_KEY) or [])
     if policy.persona_id and not event.get_selected_persona():
-        event.set_selected_persona(policy.persona_id)
+        set_event_policy_persona(event, policy.persona_id)
     if policy.model and not req.model:
         req.model = policy.model
     if collect_media:

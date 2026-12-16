@@ -1,4 +1,5 @@
 import sqlite3
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -225,6 +226,55 @@ async def test_resolve_selected_persona_prefers_forced_session_persona():
     assert persona_id == "session-persona"
     assert persona is not None and persona["prompt"] == "session"
     assert use_webchat_default is False
+
+
+@pytest.mark.asyncio
+async def test_a_permission_rule_persona_beats_the_session_persona():
+    """Fork precedence: a permission rule's persona wins over the session's."""
+    manager = make_manager(
+        [
+            make_persona("rule-persona", "rule"),
+            make_persona("session-persona", "session"),
+        ],
+        persona_id="session-persona",
+    )
+
+    with patch.object(
+        pm,
+        "get_overrides",
+        new=AsyncMock(
+            return_value={"agent_runner.config.persona_id": "session-persona"}
+        ),
+    ):
+        persona_id, persona, _ = await manager.resolve_selected_persona(
+            umo="platform:GroupMessage:group",
+            platform_name="aiocqhttp",
+            selected_persona_id="rule-persona",
+            policy_persona_id="rule-persona",
+        )
+
+    assert persona_id == "rule-persona"
+    assert persona is not None and persona["prompt"] == "rule"
+
+
+def test_the_policy_persona_counts_only_while_it_is_selected():
+    from astrbot.core.event_llm_overrides import (
+        get_event_policy_persona_id,
+        set_event_policy_persona,
+    )
+
+    extras = {}
+    event = SimpleNamespace(
+        get_extra=extras.get,
+        set_extra=extras.__setitem__,
+        set_selected_persona=lambda pid: extras.__setitem__("selected_persona", pid),
+    )
+    set_event_policy_persona(event, "rule-persona")
+    assert get_event_policy_persona_id(event) == "rule-persona"
+
+    # A plugin choosing another persona afterwards is a plugin choice.
+    event.set_selected_persona("plugin-persona")
+    assert get_event_policy_persona_id(event) is None
 
 
 @pytest.mark.asyncio
