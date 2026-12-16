@@ -225,8 +225,8 @@ class VoiceChat:
         for the voice model, or empty when there are none.
 
         The persona is resolved as for the chat's turns: a persona the
-        permission rules pick for the speaker, else the session's, else the
-        configured default.
+        permission rules pick for the speaker, else a plugin's choice, else
+        the session's, else the configured default.
         """
         from astrbot.core.event_llm_overrides import (
             get_event_policy_persona_id,

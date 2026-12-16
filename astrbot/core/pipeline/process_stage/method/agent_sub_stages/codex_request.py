@@ -133,7 +133,7 @@ async def prepare_codex_request(
     """
     config = _build_config(astrbot_config, runner_config, plugin_context)
     policy = policy_for_event(event, astrbot_config.get(PERMISSION_RULES_KEY) or [])
-    if policy.persona_id and not event.get_selected_persona():
+    if policy.persona_id:
         set_event_policy_persona(event, policy.persona_id)
     if policy.model and not req.model:
         req.model = policy.model

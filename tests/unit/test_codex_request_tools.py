@@ -192,3 +192,25 @@ async def test_a_plugin_request_keeps_its_own_images(monkeypatch, tmp_path):
     # Codex reads URLs and local paths; a base64:// ref becomes a temp file.
     assert req.image_urls == ["https://example.com/a.png", "/tmp/b.png", resolved]
     assert tracked == [resolved]
+
+
+class _PluginPersonaEvent(_Event):
+    def get_selected_persona(self):
+        return "plugin-persona"
+
+
+@pytest.mark.asyncio
+async def test_a_rule_persona_is_recorded_even_after_a_plugin_choice(monkeypatch):
+    from astrbot.core.event_llm_overrides import get_event_policy_persona_id
+    from astrbot.core.permission_rules import PermissionPolicy
+
+    monkeypatch.setattr(
+        codex_request,
+        "policy_for_event",
+        lambda _event, _rules: PermissionPolicy(persona_id="rule-persona"),
+    )
+    event = _PluginPersonaEvent()
+    await _prepared_tools(monkeypatch, None, event=event)
+
+    # The rule's persona outranks the plugin's (persona_mgr).
+    assert get_event_policy_persona_id(event) == "rule-persona"

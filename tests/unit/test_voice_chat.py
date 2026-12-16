@@ -205,7 +205,9 @@ async def test_voice_persona_follows_a_rule_persona_of_the_speaker(monkeypatch):
     chat = VoiceChat(umo="qq:FriendMessage:42", private=True, sender_id="42")
     await chat.voice_persona()
     assert seen == ["42"]
-    assert ctx.persona_manager.asked["selected_persona_id"] == "captain"
+    # The rule's persona outranks a plugin's choice and the session's.
+    assert ctx.persona_manager.asked["policy_persona_id"] == "captain"
+    assert ctx.persona_manager.asked["selected_persona_id"] is None
 
 
 @pytest.mark.asyncio

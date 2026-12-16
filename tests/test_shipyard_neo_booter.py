@@ -470,17 +470,20 @@ class TestSandboxReuse:
 class TestDeleteBoundSandbox:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("bound_endpoint", "deleted"),
+        ("configured", "bound_endpoint", "deleted"),
         [
-            # An auto-started Bay is stored by its sentinel, not its URL.
-            ("__auto__", True),
-            ("", True),
-            ("http://127.0.0.1:8114/", True),
-            ("http://other-bay:8114", False),
+            # The binding stores the configured endpoint, so an auto-started
+            # Bay is matched by its sentinel, not its resolved URL.
+            ("__auto__", "__auto__", True),
+            ("http://127.0.0.1:8114", "http://127.0.0.1:8114", True),
+            # Bound on another Bay, which boot would not reuse either.
+            ("__auto__", "http://127.0.0.1:8114", False),
+            ("http://127.0.0.1:8114", "__auto__", False),
+            ("http://127.0.0.1:8114", "http://other-bay:8114", False),
         ],
     )
-    async def test_the_binding_endpoint_is_checked_unless_auto(
-        self, monkeypatch, bound_endpoint, deleted
+    async def test_the_binding_is_deleted_only_on_its_own_bay(
+        self, monkeypatch, configured, bound_endpoint, deleted
     ):
         from astrbot.core.astr_agent_runtime.computer.booters import shipyard_neo
         from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
@@ -511,7 +514,7 @@ class TestDeleteBoundSandbox:
                 return False
 
         monkeypatch.setattr(shipyard_neo, "BayClient", _Client)
-        booter = ShipyardNeoBooter(endpoint_url="__auto__", access_token="")
+        booter = ShipyardNeoBooter(endpoint_url=configured, access_token="")
         booter._ensure_connection = AsyncMock(  # type: ignore[method-assign]
             return_value=("http://127.0.0.1:8114", "sk-bay-test")
         )

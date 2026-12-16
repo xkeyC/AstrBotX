@@ -136,9 +136,9 @@ class PersonaManager:
             umo: Session whose effective configuration selects the persona.
             platform_name: Platform name used for the WebChat default prompt.
             selected_persona_id: Fork: the persona a plugin chose for this
-                event; a persona set for the session still wins.
+                event; it wins over the session's.
             policy_persona_id: Fork: the persona a permission rule chose for
-                this event; it wins over the session's.
+                this event; it wins over a plugin's and the session's.
 
         Returns:
             tuple:
@@ -169,16 +169,16 @@ class PersonaManager:
             else runner_config.get("persona_id") or SYSTEM_DEFAULT_PERSONA_ID
         )
         session_persona_set = any(path in overrides for path in PERSONA_PATHS)
-        # Fork precedence: a permission rule's persona, then the session's
-        # (which since v4.30 also holds conversation personas), then the
-        # event's (a plugin choice), then the profile's.
+        # Fork precedence: a permission rule's persona, then the event's (a
+        # plugin's choice), then the session's (which since v4.30 also holds
+        # conversation personas), then the profile's.
         force_applied_persona_id = (
             configured_persona_id if session_persona_set else None
         )
         persona_id = (
             policy_persona_id
-            or force_applied_persona_id
             or selected_persona_id
+            or force_applied_persona_id
             or configured_persona_id
         )
 

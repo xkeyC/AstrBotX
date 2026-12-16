@@ -786,13 +786,16 @@ class ShipyardNeoBooter(ComputerBooter):
             else {}
         )
         # The fork keeps a session's workspace in its bound sandbox, so an
-        # idle session reports that one.
+        # idle session reports that one, if boot would reuse it: bound on
+        # the configured endpoint (``computer_client._load_sandbox_binding``).
         from ..computer_client import SANDBOX_BINDING_KEY
 
         bound = await sp.session_get(session_id, SANDBOX_BINDING_KEY)
         bound_id = (
             bound.get("sandbox_id")
-            if isinstance(bound, dict) and bound.get("booter") == "shipyard_neo"
+            if isinstance(bound, dict)
+            and bound.get("booter") == "shipyard_neo"
+            and bound.get("endpoint", "") == self._init_settings[0]
             else None
         )
         return {
@@ -859,17 +862,13 @@ class ShipyardNeoBooter(ComputerBooter):
             had_manager = self._bay_manager is not None
             try:
                 endpoint, token = await self._ensure_connection()
-                # The binding stores the configured endpoint, which is empty
-                # or the auto sentinel when Bay is auto-started.
-                bound_endpoint = (bound.get("endpoint") or "").strip().rstrip("/")
-                if (
-                    bound_endpoint
-                    and bound_endpoint != self.AUTO_SENTINEL
-                    and bound_endpoint != endpoint.rstrip("/")
-                ):
-                    # Bound on another Bay, which boot no longer reuses
-                    # (``_load_sandbox_binding``): forget the binding and
-                    # leave that sandbox to its Bay's TTL.
+                # The binding stores the configured endpoint (possibly the
+                # auto sentinel); boot reuses it only while that is still the
+                # configured one (``_load_sandbox_binding``), and so does this.
+                bound_endpoint = bound.get("endpoint", "")
+                if bound_endpoint != self._init_settings[0]:
+                    # Bound on another Bay: forget the binding and leave that
+                    # sandbox to its Bay's TTL.
                     logger.warning(
                         "[Computer] Bound sandbox %s belongs to %s, not %s; "
                         "forgetting the binding without deleting it",

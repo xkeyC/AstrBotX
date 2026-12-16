@@ -196,8 +196,8 @@ async def test_resolve_selected_persona_session_rule_default_uses_db_default():
 
 
 @pytest.mark.asyncio
-async def test_resolve_selected_persona_prefers_forced_session_persona():
-    """Fork precedence: a session's persona beats the one a plugin chose."""
+async def test_a_plugin_persona_beats_the_session_persona():
+    """Fork precedence: the persona a plugin chose beats the session's."""
     manager = make_manager(
         [
             make_persona("event-persona", "event"),
@@ -223,17 +223,18 @@ async def test_resolve_selected_persona_prefers_forced_session_persona():
             selected_persona_id="event-persona",
         )
 
-    assert persona_id == "session-persona"
-    assert persona is not None and persona["prompt"] == "session"
+    assert persona_id == "event-persona"
+    assert persona is not None and persona["prompt"] == "event"
     assert use_webchat_default is False
 
 
 @pytest.mark.asyncio
-async def test_a_permission_rule_persona_beats_the_session_persona():
-    """Fork precedence: a permission rule's persona wins over the session's."""
+async def test_a_permission_rule_persona_beats_plugin_and_session_personas():
+    """Fork precedence: a permission rule's persona wins over the others."""
     manager = make_manager(
         [
             make_persona("rule-persona", "rule"),
+            make_persona("plugin-persona", "plugin"),
             make_persona("session-persona", "session"),
         ],
         persona_id="session-persona",
@@ -249,7 +250,7 @@ async def test_a_permission_rule_persona_beats_the_session_persona():
         persona_id, persona, _ = await manager.resolve_selected_persona(
             umo="platform:GroupMessage:group",
             platform_name="aiocqhttp",
-            selected_persona_id="rule-persona",
+            selected_persona_id="plugin-persona",
             policy_persona_id="rule-persona",
         )
 
@@ -257,24 +258,19 @@ async def test_a_permission_rule_persona_beats_the_session_persona():
     assert persona is not None and persona["prompt"] == "rule"
 
 
-def test_the_policy_persona_counts_only_while_it_is_selected():
+def test_the_policy_persona_leaves_the_plugin_choice_alone():
     from astrbot.core.event_llm_overrides import (
         get_event_policy_persona_id,
+        get_event_selected_persona_id,
         set_event_policy_persona,
     )
 
-    extras = {}
-    event = SimpleNamespace(
-        get_extra=extras.get,
-        set_extra=extras.__setitem__,
-        set_selected_persona=lambda pid: extras.__setitem__("selected_persona", pid),
-    )
+    extras = {"selected_persona": "plugin-persona"}
+    event = SimpleNamespace(get_extra=extras.get, set_extra=extras.__setitem__)
     set_event_policy_persona(event, "rule-persona")
-    assert get_event_policy_persona_id(event) == "rule-persona"
 
-    # A plugin choosing another persona afterwards is a plugin choice.
-    event.set_selected_persona("plugin-persona")
-    assert get_event_policy_persona_id(event) is None
+    assert get_event_policy_persona_id(event) == "rule-persona"
+    assert get_event_selected_persona_id(event) == "plugin-persona"
 
 
 @pytest.mark.asyncio
