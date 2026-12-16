@@ -168,7 +168,13 @@ class PersonaManager:
             # the default persona, as in the migration.
             else runner_config.get("persona_id") or SYSTEM_DEFAULT_PERSONA_ID
         )
-        session_persona_set = any(path in overrides for path in PERSONA_PATHS)
+        # Only the override that configured_persona_id reads counts: one left
+        # at the other runner's path does not apply.
+        session_persona_set = (
+            PERSONA_PATHS[0]
+            if agent_runner.get("runner_type") == "local"
+            else PERSONA_PATHS[1]
+        ) in overrides
         # Fork precedence: a permission rule's persona, then the event's (a
         # plugin's choice), then the session's (which since v4.30 also holds
         # conversation personas), then the profile's.
