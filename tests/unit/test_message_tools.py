@@ -229,6 +229,25 @@ async def test_send_message_other_session_does_not_record_current_text():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("require_admin", [True, False])
+async def test_non_admin_cannot_send_to_another_session(require_admin):
+    """computer_use_require_admin does not open other sessions to members."""
+    tool = SendMessageToUserTool()
+    ctx = _make_context(
+        current_session="feishu:GroupMessage:oc_xxx",
+        role="member",
+        require_admin=require_admin,
+    )
+    result = await tool.call(
+        ctx,
+        messages=[{"type": "plain", "text": "hello"}],
+        session="feishu:GroupMessage:oc_other",
+    )
+    assert result.startswith("error: Permission denied.")
+    ctx.context.context.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_respond_stage_skips_same_text_after_send_message_to_user():
     """RespondStage skips only when the tool already sent the same text."""
     stage = _make_respond_stage()

@@ -848,8 +848,14 @@ class ShipyardNeoBooter(ComputerBooter):
             had_manager = self._bay_manager is not None
             try:
                 endpoint, token = await self._ensure_connection()
-                bound_endpoint = (bound.get("endpoint") or "").rstrip("/")
-                if bound_endpoint and bound_endpoint != endpoint.rstrip("/"):
+                # The binding stores the configured endpoint, which is empty
+                # or the auto sentinel when Bay is auto-started.
+                bound_endpoint = (bound.get("endpoint") or "").strip().rstrip("/")
+                if (
+                    bound_endpoint
+                    and bound_endpoint != self.AUTO_SENTINEL
+                    and bound_endpoint != endpoint.rstrip("/")
+                ):
                     raise ValueError(
                         f"Bound sandbox belongs to {bound_endpoint}, not {endpoint}."
                     )

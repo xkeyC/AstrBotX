@@ -434,6 +434,65 @@ class TestSandboxReuse:
         computer_client.session_booter.pop("s-reuse", None)
 
 
+class TestDeleteBoundSandbox:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("bound_endpoint", "deleted"),
+        [
+            # An auto-started Bay is stored by its sentinel, not its URL.
+            ("__auto__", True),
+            ("", True),
+            ("http://127.0.0.1:8114/", True),
+            ("http://other-bay:8114", False),
+        ],
+    )
+    async def test_the_binding_endpoint_is_checked_unless_auto(
+        self, monkeypatch, bound_endpoint, deleted
+    ):
+        from astrbot.core.astr_agent_runtime.computer.booters import shipyard_neo
+        from astrbot.core.astr_agent_runtime.computer.booters.shipyard_neo import (
+            ShipyardNeoBooter,
+        )
+
+        binding = {
+            "booter": "shipyard_neo",
+            "sandbox_id": "sbx-1",
+            "endpoint": bound_endpoint,
+        }
+        removed = AsyncMock()
+        monkeypatch.setattr(
+            shipyard_neo.sp, "session_get", AsyncMock(return_value=binding)
+        )
+        monkeypatch.setattr(shipyard_neo.sp, "session_remove", removed)
+        sandbox = SimpleNamespace(delete=AsyncMock())
+        client = SimpleNamespace(get_sandbox=AsyncMock(return_value=sandbox))
+
+        class _Client:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return client
+
+            async def __aexit__(self, *exc):
+                return False
+
+        monkeypatch.setattr(shipyard_neo, "BayClient", _Client)
+        booter = ShipyardNeoBooter(endpoint_url="__auto__", access_token="")
+        booter._ensure_connection = AsyncMock(  # type: ignore[method-assign]
+            return_value=("http://127.0.0.1:8114", "sk-bay-test")
+        )
+
+        if deleted:
+            assert await booter._delete_bound_sandbox("umo") == "sbx-1"
+            sandbox.delete.assert_awaited_once_with()
+            removed.assert_awaited_once()
+        else:
+            with pytest.raises(ValueError, match="belongs to"):
+                await booter._delete_bound_sandbox("umo")
+            sandbox.delete.assert_not_awaited()
+
+
 class TestTtlRenewal:
     """Bay's TTL is a total lifetime; a sandbox in use is renewed to a full TTL
     from now, so only one nobody uses expires (with its workspace)."""

@@ -721,7 +721,6 @@ const customizer = useCustomizerStore();
 const sidebarNavigation = computed(() => customizer.chatNavigationInSidebar);
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
-const { tm: welcomeTm } = useModuleI18n("features/welcome");
 const confirmDialog = useConfirmDialog();
 const toast = useToast();
 const {
@@ -1098,9 +1097,11 @@ watch(workbenchVisible, (open) => {
 watch([threadPanelOpen, refsSidebarOpen, () => chatHeader.workspaceFilesOpen], (panels) => {
   if (panels.some(Boolean) && workbench.value) workbench.value.open = false;
 });
+// The onboarding workspace only redirects to the welcome page (see
+// leaveRetiredWorkspace), so it has no title of its own.
 const chatHeaderTitle = computed(() =>
   isOnboardingWorkspace.value
-    ? welcomeTm("guide.title")
+    ? ""
     : currentSessionTitle.value || selectedProject.value?.title || "",
 );
 const chatHeaderSubtitle = computed(() =>
